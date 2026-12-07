@@ -121,7 +121,7 @@ public sealed class Plugin : IDalamudPlugin
         ApplyBuyList();
         Trip.BaselineNewEntries();
         if (Configuration.SheetEnabled)
-            Sheet.SetList(text, Configuration.BuyListUpdated);
+            Sheet.SetList(text, Configuration.BuyListUpdated, Trip.CharacterName);
     }
 
     public void StartTrip()
@@ -129,7 +129,7 @@ public sealed class Plugin : IDalamudPlugin
         Configuration.TripStart = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         Trip.CaptureBaseline();
         if (Configuration.SheetEnabled)
-            Sheet.StartTrip(Configuration.TripStart);
+            Sheet.StartTrip(Configuration.TripStart, Trip.CharacterName);
     }
 
     public void EndTrip()
@@ -138,7 +138,7 @@ public sealed class Plugin : IDalamudPlugin
         Configuration.Save();
         Trip.ForceUpdate();
         if (Configuration.SheetEnabled)
-            Sheet.EndTrip(Configuration.TripEnd);
+            Sheet.EndTrip(Configuration.TripEnd, Trip.CharacterName);
     }
 
     private void OnCommand(string command, string args)
@@ -182,6 +182,13 @@ public sealed class Plugin : IDalamudPlugin
                 changed = true;
             }
 
+            var s = Configuration.Sales.Find(x => x.Id == id);
+            if (s != null)
+            {
+                s.Uploaded = true;
+                changed = true;
+            }
+
             queued.Remove(id);
         }
 
@@ -197,6 +204,13 @@ public sealed class Plugin : IDalamudPlugin
         {
             newUploads.ForEach(p => queued.Add(p.Id));
             Sheet.Upload(newUploads);
+        }
+
+        var newSales = Configuration.Sales.Where(s => !s.Uploaded && !queued.Contains(s.Id)).ToList();
+        if (newSales.Count > 0)
+        {
+            newSales.ForEach(s => queued.Add(s.Id));
+            Sheet.UploadSales(newSales);
         }
 
         var data = Sheet.Data;

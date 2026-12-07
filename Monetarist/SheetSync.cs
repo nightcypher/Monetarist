@@ -15,6 +15,7 @@ public sealed record SheetStatus(string Key, string Item, string Character, int 
 
 public sealed record SheetData(
     IReadOnlyList<Purchase> Purchases,
+    IReadOnlyList<Sale> Sales,
     IReadOnlyList<SheetStatus> Status,
     long TripStart,
     long TripEnd,
@@ -83,6 +84,32 @@ public sealed class SheetSync : IDisposable
         Send(new JsonObject { ["action"] = "add", ["rows"] = rows, ["_ids"] = new JsonArray(ids.Select(i => (JsonNode)i!).ToArray()) });
     }
 
+    public void UploadSales(IEnumerable<Sale> sales)
+    {
+        var rows = new JsonArray();
+        var ids = new List<string>();
+        foreach (var s in sales)
+        {
+            rows.Add(new JsonObject
+            {
+                ["id"] = s.Id,
+                ["at"] = s.At,
+                ["seller"] = s.Seller,
+                ["itemId"] = s.ItemId,
+                ["item"] = s.Item,
+                ["quality"] = s.Hq ? "HQ" : "NQ",
+                ["qty"] = s.Qty,
+                ["net"] = s.Net,
+                ["method"] = s.Method,
+            });
+            ids.Add(s.Id);
+        }
+
+        if (ids.Count == 0)
+            return;
+        Send(new JsonObject { ["action"] = "sales", ["rows"] = rows, ["_ids"] = new JsonArray(ids.Select(i => (JsonNode)i!).ToArray()) });
+    }
+
     public void SetStatus(string character, string world, IEnumerable<ItemReport> items)
     {
         var rows = new JsonArray(items.Select(i => (JsonNode)new JsonObject
@@ -116,11 +143,11 @@ public sealed class SheetSync : IDisposable
         return key.Length > 0;
     }
 
-    public void StartTrip(long at) => Send(new JsonObject { ["action"] = "startTrip", ["at"] = at });
+    public void StartTrip(long at, string by) => Send(new JsonObject { ["action"] = "startTrip", ["at"] = at, ["by"] = by });
 
-    public void EndTrip(long at) => Send(new JsonObject { ["action"] = "endTrip", ["at"] = at });
+    public void EndTrip(long at, string by) => Send(new JsonObject { ["action"] = "endTrip", ["at"] = at, ["by"] = by });
 
-    public void SetList(string text, long at) => Send(new JsonObject { ["action"] = "setList", ["text"] = text, ["at"] = at });
+    public void SetList(string text, long at, string by) => Send(new JsonObject { ["action"] = "setList", ["text"] = text, ["at"] = at, ["by"] = by });
 
     public void RefreshNow()
     {
@@ -259,6 +286,27 @@ public sealed class SheetSync : IDisposable
             }
         }
 
+        var sales = new List<Sale>();
+        if (root.TryGetProperty("sales", out var salesRows))
+        {
+            foreach (var r in salesRows.EnumerateArray())
+            {
+                sales.Add(new Sale
+                {
+                    Id = Str(r, "id"),
+                    At = (long)Num(r, "at"),
+                    Seller = Str(r, "seller"),
+                    ItemId = (uint)Num(r, "itemId"),
+                    Item = Str(r, "item"),
+                    Hq = Str(r, "quality").Equals("HQ", StringComparison.OrdinalIgnoreCase),
+                    Qty = (int)Num(r, "qty"),
+                    Net = (long)Num(r, "net"),
+                    Method = Str(r, "method"),
+                    Uploaded = true,
+                });
+            }
+        }
+
         var status = new List<SheetStatus>();
         if (root.TryGetProperty("status", out var srows))
         {
@@ -268,6 +316,7 @@ public sealed class SheetSync : IDisposable
 
         return new SheetData(
             purchases,
+            sales,
             status,
             (long)Num(root, "tripStart"),
             (long)Num(root, "tripEnd"),

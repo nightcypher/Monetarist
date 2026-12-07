@@ -66,6 +66,7 @@ public class Sale
     public long Net { get; set; }
 
     public string Method { get; set; } = string.Empty;
+    public bool Uploaded { get; set; }
 
     public string KeyOf() => $"{ItemId}:{(Hq ? "HQ" : "NQ")}";
 }

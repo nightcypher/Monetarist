@@ -5,7 +5,12 @@
 
 const TABS = {
   Purchases: ['id', 'time', 'buyer', 'world', 'itemId', 'item', 'quality', 'qty', 'unitPrice', 'paid', 'method'],
+  Sales: ['id', 'time', 'seller', 'itemId', 'item', 'quality', 'qty', 'net', 'method'],
   Items: ['key', 'item', 'want', 'bought', 'have', 'avgPaid', 'sell', 'profitEach', 'character', 'updated'],
+  // Everything that happened, in time order, for charts: trips, list changes, purchases and sales.
+  Activity: ['time', 'event', 'character', 'item', 'quality', 'qty', 'gil', 'detail'],
+  // The seller's sell price each time it changes, for price trend charts.
+  Prices: ['time', 'key', 'item', 'sell', 'profitEach', 'avgPaid'],
   Settings: ['setting', 'value'],
 };
 
@@ -37,15 +42,23 @@ function doPost(e) {
   const lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
+    const at = Number(p.at) || Date.now(), by = String(p.by || '');
     if (p.action === 'add') addPurchases(p.rows || []);
+    else if (p.action === 'sales') addSales(p.rows || []);
     else if (p.action === 'status') {
       setItems(String(p.character || ''), p.items || []);
+      recordPrices(p.items || []);
       if (p.world) setSetting('sellWorld', String(p.world));
-    } else if (p.action === 'startTrip') setSetting('tripStart', Number(p.at) || Date.now());
-    else if (p.action === 'endTrip') setSetting('tripEnd', Number(p.at) || Date.now());
-    else if (p.action === 'setList') {
+    } else if (p.action === 'startTrip') {
+      setSetting('tripStart', at);
+      logActivity([[new Date(at), 'trip started', by, '', '', '', '', '']]);
+    } else if (p.action === 'endTrip') {
+      setSetting('tripEnd', at);
+      logActivity([[new Date(at), 'trip ended', by, '', '', '', '', '']]);
+    } else if (p.action === 'setList') {
       setSetting('listText', String(p.text || ''));
-      setSetting('listUpdated', Number(p.at) || Date.now());
+      setSetting('listUpdated', at);
+      logActivity([[new Date(at), 'list changed', by, '', '', '', '', '']]);
     } else return json({ ok: false, error: 'unknown action ' + p.action });
   } finally {
     lock.releaseLock();
@@ -79,6 +92,18 @@ function list() {
     method: String(r.method),
   })).filter(r => r.id && r.qty > 0);
 
+  const sales = rows('Sales').map(r => ({
+    id: String(r.id),
+    at: toMs(r.time),
+    seller: String(r.seller),
+    itemId: Number(r.itemId) || 0,
+    item: String(r.item),
+    quality: String(r.quality || 'NQ'),
+    qty: Number(r.qty) || 0,
+    net: Number(r.net) || 0,
+    method: String(r.method),
+  })).filter(r => r.id && r.qty > 0);
+
   const items = rows('Items').map(r => ({
     key: String(r.key),
     item: String(r.item),
@@ -95,6 +120,7 @@ function list() {
   return {
     ok: true,
     purchases: purchases,
+    sales: sales,
     status: items,
     tripStart: Number(settings.tripStart) || 0,
     tripEnd: Number(settings.tripEnd) || 0,
@@ -115,6 +141,43 @@ function addPurchases(incoming) {
       r.item || '', r.quality || 'NQ', Number(r.qty) || 0, Number(r.unitPrice) || 0, Math.round(Number(r.paid) || 0), r.method || '']);
   });
   if (out.length) sheet.getRange(sheet.getLastRow() + 1, 1, out.length, out[0].length).setValues(out);
+  logActivity(out.map(r => [r[1], 'bought', r[2], r[5], r[6], r[7], r[9] || Math.round(r[8] * r[7] * 1.05), r[3]]));
+}
+
+function addSales(incoming) {
+  const sheet = tab('Sales');
+  const seen = new Set(rows('Sales').map(r => String(r.id)));
+  const out = [];
+  incoming.forEach(r => {
+    if (!r.id || seen.has(String(r.id))) return;
+    seen.add(String(r.id));
+    out.push([String(r.id), new Date(Number(r.at) || Date.now()), r.seller || '', Number(r.itemId) || 0,
+      r.item || '', r.quality || 'NQ', Number(r.qty) || 0, Math.round(Number(r.net) || 0), r.method || '']);
+  });
+  if (out.length) sheet.getRange(sheet.getLastRow() + 1, 1, out.length, out[0].length).setValues(out);
+  logActivity(out.map(r => [r[1], 'sold', r[2], r[4], r[5], r[6], r[7], 'after fees']));
+}
+
+// Rows can arrive late (a purchase uploads after a reconnect), so the tab is kept sorted by time.
+function logActivity(entries) {
+  if (!entries.length) return;
+  const sheet = tab('Activity');
+  sheet.getRange(sheet.getLastRow() + 1, 1, entries.length, TABS.Activity.length).setValues(entries);
+  if (sheet.getLastRow() > 2) sheet.getRange(2, 1, sheet.getLastRow() - 1, TABS.Activity.length).sort(1);
+}
+
+// One row per item whenever its sell price changes, so price trends can be charted.
+function recordPrices(items) {
+  const last = {};
+  rows('Prices').forEach(r => { last[r.key] = Number(r.sell) || 0; });
+  const now = new Date();
+  const out = items
+    .filter(it => Math.round(Number(it.sell) || 0) > 0 && last[it.key] !== Math.round(Number(it.sell)))
+    .map(it => [now, String(it.key), String(it.item || ''), Math.round(Number(it.sell)),
+      Math.round(Number(it.profitEach) || 0), Math.round(Number(it.avgPaid) || 0)]);
+  if (!out.length) return;
+  const sheet = tab('Prices');
+  sheet.getRange(sheet.getLastRow() + 1, 1, out.length, TABS.Prices.length).setValues(out);
 }
 
 // The seller's game reports every list item; rows no longer on the list are removed.
@@ -275,6 +338,9 @@ const STYLE = [
   '.kpi:nth-child(2)::before{background:radial-gradient(circle at 35% 30%,#fff8d6,#ffd36e 55%,#d8901f)}',
   '.kpi:nth-child(3)::before{background:radial-gradient(circle at 35% 30%,#fff,color-mix(in srgb,var(--good) 45%,#fff) 55%,var(--good))}',
   '.kpi:nth-child(4)::before{background:radial-gradient(circle at 35% 30%,#fff,color-mix(in srgb,var(--na) 45%,#fff) 55%,var(--na))}',
+  '.kpi:nth-child(5)::before{background:radial-gradient(circle at 35% 30%,#fff8d6,#ffd36e 55%,#d8901f)}',
+  '.chart{padding:10px 14px 14px}.chart svg{width:100%;height:auto;display:block}.chart text{fill:var(--mute);font:700 11px Nunito,sans-serif}',
+  '.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;font-weight:700;color:var(--mute);padding:0 4px 6px}.legend i{display:inline-block;width:12px;height:12px;border-radius:4px;margin-right:6px;vertical-align:-1px}',
   '.kpi b{display:block;font:600 clamp(22px,3vw,30px) Fredoka,Nunito,sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap}',
   '.kpi span{font-size:13px;color:var(--mute);font-weight:700}',
   '.meter{height:16px;background:var(--soft);border:2px solid var(--line);border-radius:99px;overflow:hidden}',
@@ -305,15 +371,21 @@ const DASHBOARD = [
   '<div class="kpi"><b id="kSpent">0</b><span>gil spent this trip</span></div>',
   '<div class="kpi"><b id="kProfit">–</b><span>expected profit at today\'s prices</span></div>',
   '<div class="kpi"><b id="kBought">0</b><span>units bought</span></div>',
-  '<div class="kpi"><b id="kRecv">0</b><span>units with the seller</span></div>',
+  '<div class="kpi"><b id="kRecv">0</b><span>units with the seller or sold</span></div>',
+  '<div class="kpi"><b id="kEarned">0</b><span id="kEarnedNote">gil earned from sales</span></div>',
   '</section>',
+  '<section class="card box"><div class="boxhead"><h2>✧ Spent vs earned</h2><small>this trip, over time</small></div>',
+  '<div class="chart" id="chart"></div><p class="empty" id="cEmpty" hidden>The chart fills in as purchases and sales come in.</p></section>',
   '<section class="card prog"><div class="lbl"><span id="pLabel">Shopping list</span><span id="pPct"></span></div><div class="meter"><i id="pBar" style="width:0"></i></div></section>',
   '<section class="card box"><div class="boxhead"><h2>♡ Shopping list</h2><small id="iNote"></small></div>',
-  '<div class="scroll"><table><thead><tr><th>Item</th><th>Wanted</th><th>Bought</th><th>With seller</th><th>Avg paid</th><th>Sells for</th><th>Profit each</th><th>Expected</th><th></th></tr></thead>',
+  '<div class="scroll"><table><thead><tr><th>Item</th><th>Wanted</th><th>Bought</th><th>With seller</th><th>Sold</th><th>Avg paid</th><th>Sells for</th><th>Profit each</th><th>Expected</th><th></th></tr></thead>',
   '<tbody id="items"></tbody></table></div><p class="empty" id="iEmpty" hidden>Nothing yet. Once the seller\'s game is connected, the shopping list shows up here.</p></section>',
   '<section class="card box"><div class="boxhead"><h2>✧ Purchases</h2><small>newest first</small></div>',
   '<div class="scroll"><table><thead><tr><th>Item</th><th>When</th><th>Qty</th><th>Paid</th><th>Each</th><th>World</th><th>Buyer</th></tr></thead>',
   '<tbody id="buys"></tbody></table></div><p class="empty" id="bEmpty" hidden>No purchases this trip yet. They appear here a few seconds after the buyer buys.</p></section>',
+  '<section class="card box"><div class="boxhead"><h2>♡ Sales</h2><small>gil after market fees, newest first</small></div>',
+  '<div class="scroll"><table><thead><tr><th>Item</th><th>When</th><th>Qty</th><th>Earned</th><th>Each</th><th>Seller</th></tr></thead>',
+  '<tbody id="sales"></tbody></table></div><p class="empty" id="sEmpty" hidden>No sales yet. They appear here when a retainer sells while the seller is online.</p></section>',
   '<div class="foot"><span id="upd"></span><button class="btn ghost small" id="refresh">Refresh now</button></div>',
   '</main>',
   '<script>',
@@ -326,13 +398,17 @@ const DASHBOARD = [
   'function render(d){',
   ' DATA=d;var trip=d.purchases.filter(function(p){return p.at>=d.tripStart}).sort(function(a,b){return b.at-a.at});',
   ' var spent=trip.reduce(function(a,p){return a+cost(p)},0);',
+  ' var sales=(d.sales||[]).filter(function(s){return s.at>=d.tripStart}).sort(function(a,b){return b.at-a.at});',
+  ' var sold={},earned=0;sales.forEach(function(s){var k=s.itemId+":"+s.quality,o=sold[k]||(sold[k]={qty:0,net:0});o.qty+=s.qty;o.net+=s.net;earned+=s.net});',
   ' var rows=d.status.slice();',
   ' if(!rows.length){var agg={};trip.forEach(function(p){var k=p.itemId+":"+p.quality,r=agg[k]||(agg[k]={key:k,item:p.item+(p.quality==="HQ"?" (HQ)":""),want:0,bought:0,have:0,avgPaid:0,sell:0,profitEach:0,cost:0});r.bought+=p.qty;r.cost+=cost(p)});',
   '  rows=Object.keys(agg).map(function(k){var r=agg[k];r.avgPaid=r.cost/r.bought;return r})}',
   ' var want=0,bought=0,have=0,profit=0,known=false;',
-  ' rows.forEach(function(r){want+=r.want;bought+=r.bought;have+=r.have;if(r.sell>0){profit+=r.profitEach*r.bought;known=true}});',
+  ' rows.forEach(function(r){want+=r.want;bought+=r.bought;have+=r.have+(sold[r.key]?sold[r.key].qty:0);if(r.sell>0){profit+=r.profitEach*r.bought;known=true}});',
   ' $("kSpent").textContent=gil(spent);$("kProfit").textContent=known?(profit>=0?"+":"−")+gil(Math.abs(profit)):"–";',
   ' $("kProfit").className=known?(profit>=0?"pos":"neg"):"";',
+  ' var costOfSold=0;rows.forEach(function(r){var o=sold[r.key];if(o)costOfSold+=o.qty*(r.avgPaid||0)});var real=earned-costOfSold;',
+  ' $("kEarned").textContent=gil(earned);$("kEarnedNote").textContent=sales.length?"earned from sales · profit "+(real>=0?"+":"−")+gil(Math.abs(real)):"gil earned from sales";',
   ' $("kBought").textContent=want?bought+" / "+want:String(bought);$("kRecv").textContent=bought?have+" / "+bought:String(have);',
   ' var pct=want?Math.min(100,Math.round(bought/want*100)):0;$("pBar").style.width=pct+"%";',
   ' $("pPct").textContent=want?pct+"% bought":"";$("pLabel").textContent=rows.length+" item"+(rows.length===1?"":"s")+" on the list";',
@@ -341,15 +417,31 @@ const DASHBOARD = [
   ' $("iNote").textContent=d.status.length?"from the seller\'s game":"from purchases only (seller\'s game not connected yet)";',
   ' $("items").innerHTML=rows.map(function(r){',
   '  var hq=/\\(HQ\\)$/.test(r.item),name=r.item.replace(/ \\(HQ\\)$/,"");',
-  '  var state=r.want&&r.have>=r.want?"<span class=\\"pill good\\">done</span>":r.sell>0&&r.profitEach<=0?"<span class=\\"pill bad\\">margin gone</span>":r.bought>r.have?"<span class=\\"pill gold\\">"+(r.bought-r.have)+" on the way</span>":"";',
+  '  var state=r.want&&r.have>=r.want?"<span class=\\"pill good\\">done</span>":r.sell>0&&r.profitEach<=0?"<span class=\\"pill bad\\">margin gone</span>":r.bought>r.have+(sold[r.key]?sold[r.key].qty:0)?"<span class=\\"pill gold\\">"+(r.bought-r.have-(sold[r.key]?sold[r.key].qty:0))+" on the way</span>":"";',
   '  var pe=r.sell>0?"<span class=\\""+(r.profitEach>=0?"pos":"neg")+"\\">"+(r.profitEach>=0?"+":"−")+gil(Math.abs(r.profitEach))+"</span>":"<span class=\\"mute\\">–</span>";',
   '  var ex=r.sell>0&&r.bought?"<span class=\\""+(r.profitEach>=0?"pos":"neg")+"\\">"+(r.profitEach>=0?"+":"−")+gil(Math.abs(r.profitEach*r.bought))+"</span>":"<span class=\\"mute\\">–</span>";',
-  '  return "<tr><td>"+esc(name)+"<span class=\\"q"+(hq?" hq":"")+"\\">"+(hq?"HQ":"NQ")+"</span></td><td>"+(r.want||"–")+"</td><td>"+r.bought+"</td><td>"+r.have+"</td><td>"+(r.avgPaid?gil(r.avgPaid):"–")+"</td><td>"+(r.sell?gil(r.sell):"–")+"</td><td>"+pe+"</td><td>"+ex+"</td><td>"+state+"</td></tr>"',
+  '  return "<tr><td>"+esc(name)+"<span class=\\"q"+(hq?" hq":"")+"\\">"+(hq?"HQ":"NQ")+"</span></td><td>"+(r.want||"–")+"</td><td>"+r.bought+"</td><td>"+r.have+"</td><td>"+(sold[r.key]?sold[r.key].qty:"–")+"</td><td>"+(r.avgPaid?gil(r.avgPaid):"–")+"</td><td>"+(r.sell?gil(r.sell):"–")+"</td><td>"+pe+"</td><td>"+ex+"</td><td>"+state+"</td></tr>"',
   ' }).join("");$("iEmpty").hidden=rows.length>0;',
   ' $("buys").innerHTML=trip.slice(0,60).map(function(p){var c=cost(p);',
   '  return "<tr><td>"+esc(p.item)+"<span class=\\"q"+(p.quality==="HQ"?" hq":"")+"\\">"+esc(p.quality)+"</span></td><td>"+when(p.at)+"</td><td>"+p.qty+"</td><td>"+gil(c)+(p.paid>0?"":"<span class=\\"mute\\">*</span>")+"</td><td>"+gil(c/p.qty)+"</td><td>"+esc(p.world)+"</td><td>"+esc(p.buyer.split("@")[0])+"</td></tr>"',
   ' }).join("");$("bEmpty").hidden=trip.length>0;',
+  ' $("sales").innerHTML=sales.slice(0,60).map(function(s){',
+  '  return "<tr><td>"+esc(s.item)+"<span class=\\"q"+(s.quality==="HQ"?" hq":"")+"\\">"+esc(s.quality)+"</span></td><td>"+when(s.at)+"</td><td>"+s.qty+"</td><td class=\\"pos\\">"+gil(s.net)+"</td><td>"+gil(s.net/s.qty)+"</td><td>"+esc(s.seller.split("@")[0])+"</td></tr>"',
+  ' }).join("");$("sEmpty").hidden=sales.length>0;',
+  ' chart(trip,sales);',
   ' $("upd").textContent="Updated "+new Date().toLocaleTimeString(undefined,{hour:"2-digit",minute:"2-digit"})+" · refreshes every minute"+(trip.some(function(p){return!(p.paid>0)})?" · * estimated with 5% buyer\'s tax":"");',
+  '}',
+  'function chart(buys,sales){',
+  ' var ev=buys.map(function(p){return{t:p.at,s:cost(p),e:0}}).concat(sales.map(function(s){return{t:s.at,s:0,e:s.net}})).sort(function(a,b){return a.t-b.t});',
+  ' $("cEmpty").hidden=ev.length>0;if(!ev.length){$("chart").innerHTML="";return}',
+  ' var W=900,H=220,L=58,R=12,T=12,B=26,t0=ev[0].t,t1=Math.max(Date.now(),ev[ev.length-1].t),S=0,E=0,ps=[[t0,0]],pe=[[t0,0]];',
+  ' ev.forEach(function(x){if(x.s){ps.push([x.t,S]);S+=x.s;ps.push([x.t,S])}if(x.e){pe.push([x.t,E]);E+=x.e;pe.push([x.t,E])}});',
+  ' ps.push([t1,S]);pe.push([t1,E]);var top=Math.max(S,E,1);',
+  ' function X(t){return L+(t1>t0?(t-t0)/(t1-t0):0)*(W-L-R)}function Y(v){return T+(1-v/top)*(H-T-B)}',
+  ' function path(a){return a.map(function(p,i){return(i?"L":"M")+X(p[0]).toFixed(1)+" "+Y(p[1]).toFixed(1)}).join("")}',
+  ' var g="";for(var i=0;i<=4;i++){var v=top*i/4;g+="<line x1=\\""+L+"\\" x2=\\""+(W-R)+"\\" y1=\\""+Y(v)+"\\" y2=\\""+Y(v)+"\\" stroke=\\"var(--line)\\"/><text x=\\""+(L-6)+"\\" y=\\""+(Y(v)+4)+"\\" text-anchor=\\"end\\">"+(v>=1e6?(v/1e6).toFixed(1)+"m":v>=1e3?Math.round(v/1e3)+"k":Math.round(v))+"</text>"}',
+  ' g+="<text x=\\""+L+"\\" y=\\""+(H-6)+"\\">"+when(t0)+"</text><text x=\\""+(W-R)+"\\" y=\\""+(H-6)+"\\" text-anchor=\\"end\\">"+when(t1)+"</text>";',
+  ' $("chart").innerHTML="<div class=\\"legend\\"><span><i style=\\"background:var(--jp)\\"></i>spent "+gil(S)+"</span><span><i style=\\"background:var(--good)\\"></i>earned "+gil(E)+"</span></div><svg viewBox=\\"0 0 "+W+" "+H+"\\">"+g+"<path d=\\""+path(ps)+"\\" fill=\\"none\\" stroke=\\"var(--jp)\\" stroke-width=\\"3\\" vector-effect=\\"non-scaling-stroke\\"/><path d=\\""+path(pe)+"\\" fill=\\"none\\" stroke=\\"var(--good)\\" stroke-width=\\"3\\" vector-effect=\\"non-scaling-stroke\\"/></svg>";',
   '}',
   'function load(){if(!window.google||!google.script)return;google.script.run.withSuccessHandler(render).withFailureHandler(function(e){$("upd").textContent="Couldn\'t refresh: "+e.message}).dashboardData(KEY)}',
   '$("refresh").onclick=load;render(DATA);setInterval(load,60000);',

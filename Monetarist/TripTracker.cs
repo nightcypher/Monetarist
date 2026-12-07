@@ -115,7 +115,7 @@ public sealed class TripTracker
             g => (Qty: g.Sum(p => p.Qty), Cost: g.Sum(p => p.Cost(configuration.BuyerTaxPercent))));
 
         // Sales count from the trip's start, including after "End trip": that's when selling happens.
-        TripSales = configuration.Sales.Where(s => s.At >= configuration.TripStart && configuration.TripStart > 0).ToList();
+        TripSales = CollectSales();
         var soldByKey = TripSales.GroupBy(s => s.KeyOf()).ToDictionary(
             g => g.Key,
             g => (Qty: g.Sum(s => s.Qty), Net: g.Sum(s => s.Net)));
@@ -208,6 +208,25 @@ public sealed class TripTracker
             all.TryAdd(p.Id, p);
 
         return all.Values.Where(p => p.At >= configuration.TripStart && p.Qty > 0).OrderBy(p => p.At).ToList();
+    }
+
+    // Like purchases: the sheet's sales (the seller's) plus any made here that haven't round-tripped yet.
+    private List<Sale> CollectSales()
+    {
+        if (configuration.TripStart <= 0)
+            return new List<Sale>();
+
+        var all = new Dictionary<string, Sale>();
+        if (Sheet != null)
+        {
+            foreach (var s in Sheet.Sales)
+                all[s.Id] = s;
+        }
+
+        foreach (var s in configuration.Sales)
+            all.TryAdd(s.Id, s);
+
+        return all.Values.Where(s => s.At >= configuration.TripStart && s.Qty > 0).OrderBy(s => s.At).ToList();
     }
 
     public unsafe void CaptureBaseline()
