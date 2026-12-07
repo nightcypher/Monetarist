@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Dalamud.Game.Command;
 using Dalamud.Game.Gui.Dtr;
+using Dalamud.Interface.ImGuiNotification;
 using Dalamud.Interface.Windowing;
 using Dalamud.IoC;
 using Dalamud.Plugin;
@@ -48,6 +49,7 @@ public sealed class Plugin : IDalamudPlugin
     private SheetData? seenSheet;
     private string lastStatus = string.Empty;
     private DateTime lastStatusSent = DateTime.MinValue;
+    private readonly HashSet<string> warnedUndercuts = new();
     private long pushedTripStart;
     private long pushedTripEnd;
     private long pushedList;
@@ -170,6 +172,7 @@ public sealed class Plugin : IDalamudPlugin
         Capture.Update();
         Trip.Update();
         PushStatus();
+        WarnUndercuts();
         UpdateDtr();
     }
 
@@ -270,6 +273,28 @@ public sealed class Plugin : IDalamudPlugin
 
         if (changed)
             Configuration.Save();
+    }
+
+    // One card per item and competing price, so the same undercut doesn't nag twice.
+    private void WarnUndercuts()
+    {
+        if (!Configuration.WarnUndercut || !Trip.Loaded)
+            return;
+
+        foreach (var row in Trip.Rows.Where(r => r.UndercutPrice > 0))
+        {
+            var id = $"{row.Entry.Key}:{row.UndercutPrice}:{row.MyPrice}";
+            if (!warnedUndercuts.Add(id))
+                continue;
+
+            NotificationManager.AddNotification(new Notification
+            {
+                Title = "Monetarist · undercut",
+                Content = $"{(row.Entry.Hq ? $"{row.Entry.Name} (HQ)" : row.Entry.Name)}: {row.UndercutBy} lists at {row.UndercutPrice:N0}, yours is {row.MyPrice:N0} on {Trip.SellWorld}.",
+                Type = NotificationType.Warning,
+                InitialDuration = TimeSpan.FromSeconds(12),
+            });
+        }
     }
 
     // The seller (or a solo player) reports each item's state so the buyer and the dashboard can see it.

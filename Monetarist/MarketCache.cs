@@ -9,13 +9,19 @@ using System.Threading.Tasks;
 
 namespace Monetarist;
 
-public sealed record MarketItem(double MinNq, double MinHq, double[] SalesNq, double[] SalesHq, DateTime Fetched);
+public sealed record Listing(int Price, int Qty, bool Hq, string Retainer);
+
+// Uploaded is when someone last refreshed this item's listings on Universalis (by viewing it in game).
+public sealed record MarketItem(double MinNq, double MinHq, double[] SalesNq, double[] SalesHq, Listing[] Listings, DateTime Uploaded, DateTime Fetched);
 
 // Background Universalis poller. Draw and Framework.Update only ever read the snapshot fields.
 public sealed class MarketCache : IDisposable
 {
     private const string Api = "https://universalis.app/api/v2";
     private const int HistoryEntries = 60;
+
+    // Enough listings to find your own retainers' among the cheapest ones, for undercut warnings.
+    private const int ListingsToRead = 20;
     private const int ChunkSize = 100;
     private static readonly TimeSpan MinGap = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan TaxInterval = TimeSpan.FromHours(1);
@@ -131,7 +137,7 @@ public sealed class MarketCache : IDisposable
         foreach (var chunk in ids.Chunk(ChunkSize))
         {
             var idList = string.Join(',', chunk);
-            using var current = await GetJsonAsync($"{Api}/{w}/{idList}?listings=1&entries=0", ct);
+            using var current = await GetJsonAsync($"{Api}/{w}/{idList}?listings={ListingsToRead}&entries=0", ct);
             using var history = await GetJsonAsync($"{Api}/history/{w}/{idList}?entriesWithin=604800&entriesToReturn={HistoryEntries}", ct);
 
             var currentById = ByItemId(current.RootElement);
@@ -140,10 +146,25 @@ public sealed class MarketCache : IDisposable
             foreach (var id in chunk)
             {
                 double minNq = 0, minHq = 0;
+                var listings = new List<Listing>();
+                var uploaded = DateTime.MinValue;
                 if (currentById.TryGetValue(id, out var cur))
                 {
                     minNq = Number(cur, "minPriceNQ");
                     minHq = Number(cur, "minPriceHQ");
+                    if (Number(cur, "lastUploadTime") is var ms and > 0)
+                        uploaded = DateTimeOffset.FromUnixTimeMilliseconds((long)ms).UtcDateTime;
+                    if (cur.TryGetProperty("listings", out var rows) && rows.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var l in rows.EnumerateArray())
+                        {
+                            listings.Add(new Listing(
+                                (int)Number(l, "pricePerUnit"),
+                                (int)Number(l, "quantity"),
+                                l.TryGetProperty("hq", out var lh) && lh.ValueKind == JsonValueKind.True,
+                                l.TryGetProperty("retainerName", out var rn) ? rn.GetString() ?? string.Empty : string.Empty));
+                        }
+                    }
                 }
 
                 var nq = new List<double>();
@@ -160,7 +181,7 @@ public sealed class MarketCache : IDisposable
                     }
                 }
 
-                fetched[id] = new MarketItem(minNq, minHq, nq.ToArray(), hq.ToArray(), now);
+                fetched[id] = new MarketItem(minNq, minHq, nq.ToArray(), hq.ToArray(), listings.ToArray(), uploaded, now);
             }
         }
 

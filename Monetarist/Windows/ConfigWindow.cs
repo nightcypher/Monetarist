@@ -460,6 +460,18 @@ public class ConfigWindow : Window, IDisposable
             ImGui.TreePop();
         }
 
+        var warn = configuration.WarnUndercut;
+        if (ImGui.Checkbox("Warn when my listings are undercut", ref warn))
+        {
+            configuration.WarnUndercut = warn;
+            configuration.Save();
+        }
+
+        var retainers = plugin.Trip.MyRetainers;
+        ImGui.TextColored(DimText, retainers.Count > 0
+            ? $"Your retainers: {string.Join(", ", retainers)}"
+            : "Your retainers aren't known yet: open a summoning bell once.");
+
         if (ImGui.SmallButton("Copy detection log"))
             ImGui.SetClipboardText(string.Join(Environment.NewLine, plugin.Capture.Log));
     }

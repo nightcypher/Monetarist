@@ -128,6 +128,14 @@ public class HudWindow : Window, IDisposable
                 ImGui.SetTooltip("Gil received from sales (after market fees) minus what those units cost you.");
         }
 
+        if (trip.UndercutCount > 0)
+        {
+            Theme.Icon(FontAwesomeIcon.ExclamationTriangle, GoneText);
+            ImGui.TextColored(GoneText, $"Undercut on {trip.UndercutCount} item(s) on {trip.SellWorld}");
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Someone lists below your cheapest retainer listing. Prices come from Universalis, so they're as fresh as the last time anyone viewed the item.");
+        }
+
         if (!trip.IsSeller)
         {
             var here = trip.Rows.Count(r => r.Remaining > 0 && r.Entry.BuyOn(trip.CurrentWorld));
@@ -140,8 +148,9 @@ public class HudWindow : Window, IDisposable
     {
         var seller = trip.IsSeller;
         var selling = trip.SoldUnits > 0;
+        var listing = trip.Rows.Any(r => r.MyPrice > 0);
         const ImGuiTableFlags flags = ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerV;
-        if (!ImGui.BeginTable("##MonetaristRows", 8 + (seller ? 1 : 0) + (selling ? 1 : 0), flags))
+        if (!ImGui.BeginTable("##MonetaristRows", 8 + (seller ? 1 : 0) + (selling ? 1 : 0) + (listing ? 1 : 0), flags))
             return;
 
         ImGui.TableSetupColumn("Item");
@@ -156,6 +165,8 @@ public class HudWindow : Window, IDisposable
         ImGui.TableSetupColumn("Margin");
         if (selling)
             ImGui.TableSetupColumn("Sold");
+        if (listing)
+            ImGui.TableSetupColumn("Listed");
         ImGui.TableHeadersRow();
 
         foreach (var row in trip.Rows)
@@ -225,10 +236,39 @@ public class HudWindow : Window, IDisposable
                     ImGui.TextColored(DimText, "-");
                 }
             }
+
+            if (listing)
+            {
+                ImGui.TableNextColumn();
+                DrawListed(row);
+            }
         }
 
         ImGui.EndTable();
         ImGui.TextColored(DimText, "Profit is per unit after both taxes, from the average paid; * = at your max price (nothing bought yet).");
+    }
+
+    private static void DrawListed(TripRow row)
+    {
+        if (row.MyPrice <= 0)
+        {
+            ImGui.TextColored(DimText, "-");
+            return;
+        }
+
+        var age = row.ListingsUploaded > DateTime.MinValue ? $" Listings as of {Ago(row.ListingsUploaded)}." : string.Empty;
+        if (row.UndercutPrice > 0)
+        {
+            ImGui.TextColored(GoneText, $"{row.MyPrice:N0} > {row.UndercutPrice:N0}");
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip($"Undercut: {row.UndercutBy} lists at {row.UndercutPrice:N0}, your cheapest is {row.MyPrice:N0}.{age}");
+        }
+        else
+        {
+            ImGui.TextColored(GoodText, $"{row.MyPrice:N0}");
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip($"Your listing is the cheapest.{age}");
+        }
     }
 
     private static void DrawLegs(TripTracker trip, TripRow row)

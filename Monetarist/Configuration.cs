@@ -34,6 +34,10 @@ public class Configuration : IPluginConfiguration
     public bool LockHud { get; set; } = false;
     public bool HideCompleted { get; set; } = false;
     public bool ShowDtrBar { get; set; } = true;
+    public bool WarnUndercut { get; set; } = true;
+
+    // Each character's retainer names, remembered from the game, to spot your own listings on Universalis.
+    public Dictionary<string, List<string>> Retainers { get; set; } = new();
     public Palette Palette { get; set; } = Palette.Strawberry;
     public float HudOpacity { get; set; } = 0.92f;
 

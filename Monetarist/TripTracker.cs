@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using FFXIVClientStructs.FFXIV.Client.Game;
+using FFXIVClientStructs.FFXIV.Client.Game.Control;
 
 namespace Monetarist;
 
@@ -27,7 +28,11 @@ public sealed record TripRow(
     int OddSales,
     RowState State,
     int Sold,
-    long Earned);
+    long Earned,
+    int MyPrice,
+    int UndercutPrice,
+    string UndercutBy,
+    DateTime ListingsUploaded);
 
 public sealed class TripTracker
 {
@@ -67,6 +72,8 @@ public sealed class TripTracker
     public double RealProfit { get; private set; }
 
     public IReadOnlyList<Sale> TripSales { get; private set; } = Array.Empty<Sale>();
+    public IReadOnlyList<string> MyRetainers { get; private set; } = Array.Empty<string>();
+    public int UndercutCount { get; private set; }
     public double SellerTaxPercent { get; private set; }
     public bool SellerTaxIsLive { get; private set; }
 
@@ -120,6 +127,8 @@ public sealed class TripTracker
             g => g.Key,
             g => (Qty: g.Sum(s => s.Qty), Net: g.Sum(s => s.Net)));
         double realProfit = 0;
+
+        ReadRetainers();
 
         var prices = market.World == SellWorld ? market.Items : null;
         var k = Math.Max(1.5, configuration.OutlierK);
@@ -190,7 +199,28 @@ public sealed class TripTracker
 
             realProfit += sold.Net - sold.Qty * costEach;
 
-            rows.Add(new TripRow(entry, have, boughtQty, remaining, avgCost, sell, profit, margin, avgCost > 0, odd, state, sold.Qty, sold.Net));
+            // Your cheapest listing on the sell world, and anyone else's that's cheaper.
+            int myPrice = 0, undercut = 0;
+            var undercutBy = string.Empty;
+            var uploaded = DateTime.MinValue;
+            if (prices != null && prices.TryGetValue(entry.ItemId, out var listed) && MyRetainers.Count > 0)
+            {
+                uploaded = listed.Uploaded;
+                var same = listed.Listings.Where(l => l.Hq == entry.Hq && l.Price > 0).ToList();
+                var mine = same.Where(l => MyRetainers.Contains(l.Retainer)).ToList();
+                if (mine.Count > 0)
+                {
+                    myPrice = mine.Min(l => l.Price);
+                    var lower = same.Where(l => !MyRetainers.Contains(l.Retainer) && l.Price < myPrice).OrderBy(l => l.Price).FirstOrDefault();
+                    if (lower != null)
+                    {
+                        undercut = lower.Price;
+                        undercutBy = lower.Retainer;
+                    }
+                }
+            }
+
+            rows.Add(new TripRow(entry, have, boughtQty, remaining, avgCost, sell, profit, margin, avgCost > 0, odd, state, sold.Qty, sold.Net, myPrice, undercut, undercutBy, uploaded));
         }
 
         Rows = rows;
@@ -204,6 +234,7 @@ public sealed class TripTracker
         SoldUnits = rows.Sum(r => r.Sold);
         Earned = rows.Sum(r => r.Earned);
         RealProfit = realProfit;
+        UndercutCount = rows.Count(r => r.UndercutPrice > 0);
     }
 
     // This trip's purchases: the sheet's rows plus anything captured here that hasn't round-tripped yet.
@@ -220,6 +251,30 @@ public sealed class TripTracker
             all.TryAdd(p.Id, p);
 
         return all.Values.Where(p => p.At >= configuration.TripStart && p.Qty > 0).OrderBy(p => p.At).ToList();
+    }
+
+    // Retainer names load with the retainer list (at login or a summoning bell); they're remembered per character.
+    private unsafe void ReadRetainers()
+    {
+        var manager = RetainerManager.Instance();
+        if (manager != null && manager->IsReady && CharacterName.Length > 0)
+        {
+            var names = new List<string>();
+            for (uint i = 0; i < manager->GetRetainerCount(); i++)
+            {
+                var retainer = manager->GetRetainerBySortedIndex(i);
+                if (retainer != null && retainer->RetainerId != 0 && retainer->NameString.Length > 0)
+                    names.Add(retainer->NameString);
+            }
+
+            if (names.Count > 0 && (!configuration.Retainers.TryGetValue(CharacterName, out var known) || !known.SequenceEqual(names)))
+            {
+                configuration.Retainers[CharacterName] = names;
+                configuration.Save();
+            }
+        }
+
+        MyRetainers = configuration.Retainers.TryGetValue(CharacterName, out var saved) ? saved : Array.Empty<string>();
     }
 
     // Like purchases: the sheet's sales (the seller's) plus any made here that haven't round-tripped yet.
