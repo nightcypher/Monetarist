@@ -30,6 +30,8 @@ public class Configuration : IPluginConfiguration
     public bool LockHud { get; set; } = false;
     public bool HideCompleted { get; set; } = false;
     public bool ShowDtrBar { get; set; } = true;
+    public Palette Palette { get; set; } = Palette.Strawberry;
+    public float HudOpacity { get; set; } = 0.92f;
 
     public Role Role { get; set; } = Role.Solo;
     public DetectionMode Detection { get; set; } = DetectionMode.Both;

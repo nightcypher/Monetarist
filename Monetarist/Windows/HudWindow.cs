@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
+using Dalamud.Interface;
 using Dalamud.Interface.Windowing;
 
 namespace Monetarist.Windows;
@@ -11,12 +12,14 @@ public class HudWindow : Window, IDisposable
     private readonly Plugin plugin;
     private readonly Configuration configuration;
 
-    private static readonly Vector4 GoldText = new(1.00f, 0.84f, 0.30f, 1.00f);
-    private static readonly Vector4 DimText = new(0.60f, 0.60f, 0.65f, 1.00f);
-    private static readonly Vector4 GoodText = new(0.45f, 0.90f, 0.45f, 1.00f);
-    private static readonly Vector4 ThinText = new(1.00f, 0.75f, 0.25f, 1.00f);
-    private static readonly Vector4 GoneText = new(1.00f, 0.40f, 0.40f, 1.00f);
-    private static readonly Vector4 DoneText = new(0.50f, 0.70f, 0.50f, 0.80f);
+    private static Vector4 GoldText => Theme.C.Gold;
+    private static Vector4 DimText => Theme.C.Mute;
+    private static Vector4 GoodText => Theme.C.Good;
+    private static Vector4 ThinText => Theme.C.Gold;
+    private static Vector4 GoneText => Theme.C.Bad;
+    private static Vector4 DoneText => Theme.Fade(Theme.C.Good, 0.6f);
+
+    private IDisposable? theme;
 
     public HudWindow(Plugin plugin)
         : base("Monetarist###MonetaristHud", ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoCollapse)
@@ -34,6 +37,13 @@ public class HudWindow : Window, IDisposable
             Flags |= ImGuiWindowFlags.NoMove;
         else
             Flags &= ~ImGuiWindowFlags.NoMove;
+        theme = Theme.Push(configuration.Palette, configuration.HudOpacity);
+    }
+
+    public override void PostDraw()
+    {
+        theme?.Dispose();
+        theme = null;
     }
 
     public override void OnClose()
@@ -71,6 +81,7 @@ public class HudWindow : Window, IDisposable
         if (!trip.IsSeller)
         {
             var recording = configuration.TripActive && configuration.Tracking != TrackingMode.Off;
+            Theme.Icon(FontAwesomeIcon.Gem, recording ? Theme.C.Accent : DimText);
             ImGui.TextColored(recording ? GoodText : DimText, recording
                 ? configuration.Tracking == TrackingMode.Ask ? "Recording (asks each time)" : "Recording purchases"
                 : !configuration.TripActive ? "Not recording: no trip running" : "Not recording: tracking is off");
@@ -204,7 +215,7 @@ public class HudWindow : Window, IDisposable
         var here = row.Remaining > 0 && row.Entry.BuyOn(trip.CurrentWorld);
         var first = here ? trip.CurrentWorld : legs[0].World;
         var more = legs.Count > 1 ? $" +{legs.Count - 1}" : string.Empty;
-        ImGui.TextColored(here ? GoldText : DimText, $"{first}{more}");
+        ImGui.TextColored(here ? GoldText : Theme.C.Buy, $"{first}{more}");
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip(string.Join(Environment.NewLine, legs.Select(l => $"{l.World}: {l.Quantity}")));
     }

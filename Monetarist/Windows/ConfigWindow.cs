@@ -37,9 +37,11 @@ public class ConfigWindow : Window, IDisposable
         "Gil and inventory change only",
     };
 
-    private static readonly Vector4 GoldText = new(1.00f, 0.84f, 0.30f, 1.00f);
-    private static readonly Vector4 DimText = new(0.60f, 0.60f, 0.65f, 1.00f);
-    private static readonly Vector4 WarnText = new(1.00f, 0.60f, 0.35f, 1.00f);
+    private static Vector4 GoldText => Theme.C.Gold;
+    private static Vector4 DimText => Theme.C.Mute;
+    private static Vector4 WarnText => Theme.C.Bad;
+
+    private IDisposable? theme;
 
     private string buyListDraft;
     private string lastSeenList;
@@ -59,6 +61,23 @@ public class ConfigWindow : Window, IDisposable
 
     public void Dispose() { }
 
+    public override void PreDraw() => theme = Theme.Push(configuration.Palette, 1f);
+
+    public override void PostDraw()
+    {
+        theme?.Dispose();
+        theme = null;
+    }
+
+    // Section headings in the theme's accent, like the scanner's headings.
+    private static bool Section(string label, bool open = false)
+    {
+        ImGui.PushStyleColor(ImGuiCol.Text, Theme.C.Accent);
+        var shown = ImGui.CollapsingHeader(label, open ? ImGuiTreeNodeFlags.DefaultOpen : ImGuiTreeNodeFlags.None);
+        ImGui.PopStyleColor();
+        return shown;
+    }
+
     public override void Draw()
     {
         // A list arriving from the sheet replaces the draft unless you're mid-edit.
@@ -69,32 +88,32 @@ public class ConfigWindow : Window, IDisposable
             lastSeenList = configuration.BuyListText;
         }
 
-        if (ImGui.CollapsingHeader("Role and sharing", ImGuiTreeNodeFlags.DefaultOpen))
+        if (Section("Role and sharing", true))
             DrawSharing();
 
         ImGui.Spacing();
 
-        if (ImGui.CollapsingHeader("Buy list", ImGuiTreeNodeFlags.DefaultOpen))
+        if (Section("Buy list", true))
             DrawBuyList();
 
         ImGui.Spacing();
 
-        if (ImGui.CollapsingHeader("Taxes"))
+        if (Section("Taxes"))
             DrawTaxes();
 
         ImGui.Spacing();
 
-        if (ImGui.CollapsingHeader("Prices"))
+        if (Section("Prices"))
             DrawPrices();
 
         ImGui.Spacing();
 
-        if (ImGui.CollapsingHeader("Purchase detection"))
+        if (Section("Purchase detection"))
             DrawDetection();
 
         ImGui.Spacing();
 
-        if (ImGui.CollapsingHeader("Display"))
+        if (Section("Display"))
             DrawDisplay();
     }
 
@@ -365,6 +384,31 @@ public class ConfigWindow : Window, IDisposable
 
     private void DrawDisplay()
     {
+        ImGui.SetNextItemWidth(200);
+        if (ImGui.BeginCombo("Colour theme", Theme.Labels[(int)configuration.Palette]))
+        {
+            foreach (var palette in Enum.GetValues<Palette>())
+            {
+                if (ImGui.Selectable(Theme.Labels[(int)palette], palette == configuration.Palette))
+                {
+                    configuration.Palette = palette;
+                    configuration.Save();
+                }
+            }
+
+            ImGui.EndCombo();
+        }
+
+        ImGui.SameLine();
+        ImGui.TextColored(DimText, "Same themes as the scanner.");
+
+        var opacity = configuration.HudOpacity * 100f;
+        ImGui.SetNextItemWidth(200);
+        if (ImGui.SliderFloat("HUD background", ref opacity, 30f, 100f, "%.0f%%"))
+            configuration.HudOpacity = opacity / 100f;
+        if (ImGui.IsItemDeactivatedAfterEdit())
+            configuration.Save();
+
         var hud = configuration.ShowHud;
         if (ImGui.Checkbox("Show trip HUD", ref hud))
         {
