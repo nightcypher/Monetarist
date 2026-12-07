@@ -15,6 +15,10 @@ public class Configuration : IPluginConfiguration
     // already owned before leaving doesn't count as bought.
     public Dictionary<string, int> Baseline { get; set; } = new();
 
+    // Most units of each item seen this trip (in bags, plus sold), so listing items on a retainer
+    // doesn't make them look like they never arrived.
+    public Dictionary<string, int> Received { get; set; } = new();
+
     public float BuyerTaxPercent { get; set; } = 5f;
     public float SellerTaxPercent { get; set; } = 5f;
     public bool UseLiveSellerTax { get; set; } = true;

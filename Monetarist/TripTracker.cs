@@ -128,11 +128,22 @@ public sealed class TripTracker
         var slotsNeeded = 0;
         var done = 0;
         var incoming = 0;
+        var peaked = false;
 
         foreach (var entry in Entries)
         {
             var count = inventory->GetInventoryItemCount(entry.ItemId, entry.Hq);
-            var have = Math.Max(0, count - configuration.Baseline.GetValueOrDefault(entry.Key));
+            var inBags = Math.Max(0, count - configuration.Baseline.GetValueOrDefault(entry.Key));
+            soldByKey.TryGetValue(entry.Key, out var sold);
+
+            // Received only goes up: units listed on a retainer leave the bags but still arrived.
+            var have = Math.Max(configuration.Received.GetValueOrDefault(entry.Key), inBags + sold.Qty);
+            if (have != configuration.Received.GetValueOrDefault(entry.Key))
+            {
+                configuration.Received[entry.Key] = have;
+                peaked = true;
+            }
+
             byKey.TryGetValue(entry.Key, out var bought);
             var avgCost = bought.Qty > 0 ? bought.Cost / bought.Qty : 0;
 
@@ -177,13 +188,14 @@ public sealed class TripTracker
             if (finished)
                 state = RowState.Done;
 
-            soldByKey.TryGetValue(entry.Key, out var sold);
             realProfit += sold.Net - sold.Qty * costEach;
 
             rows.Add(new TripRow(entry, have, boughtQty, remaining, avgCost, sell, profit, margin, avgCost > 0, odd, state, sold.Qty, sold.Net));
         }
 
         Rows = rows;
+        if (peaked)
+            configuration.Save();
         CostLeft = costLeft;
         Spent = byKey.Values.Sum(v => v.Cost);
         SlotsNeeded = slotsNeeded;
@@ -236,6 +248,7 @@ public sealed class TripTracker
             return;
 
         configuration.Baseline.Clear();
+        configuration.Received.Clear();
         foreach (var entry in Entries)
         {
             configuration.Baseline[entry.Key] = inventory->GetInventoryItemCount(entry.ItemId, entry.Hq);
@@ -271,6 +284,7 @@ public sealed class TripTracker
     public void ClearBaseline()
     {
         configuration.Baseline.Clear();
+        configuration.Received.Clear();
         configuration.Save();
         ForceUpdate();
     }

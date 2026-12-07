@@ -285,7 +285,8 @@ public sealed class Plugin : IDalamudPlugin
             r.Entry.Hq ? $"{r.Entry.Name} (HQ)" : r.Entry.Name,
             r.Entry.Quantity,
             r.Bought,
-            r.Have,
+            // Arrived and not sold yet; the dashboard adds its own sales back.
+            Math.Max(0, r.Have - r.Sold),
             r.AvgCost,
             r.SellPrice,
             r.SellPrice > 0 ? r.Profit : 0)).ToList();
