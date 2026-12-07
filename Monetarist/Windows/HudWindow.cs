@@ -19,7 +19,7 @@ public class HudWindow : Window, IDisposable
     private static readonly Vector4 DoneText = new(0.50f, 0.70f, 0.50f, 0.80f);
 
     public HudWindow(Plugin plugin)
-        : base("Monetarist##MonetaristHud", ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoCollapse)
+        : base("Monetarist###MonetaristHud", ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoCollapse)
     {
         this.plugin = plugin;
         configuration = plugin.Configuration;
@@ -29,7 +29,7 @@ public class HudWindow : Window, IDisposable
 
     public override void PreDraw()
     {
-        WindowName = $"Monetarist · {configuration.Role}##MonetaristHud";
+        WindowName = $"Monetarist {Plugin.Version} · {configuration.Role}###MonetaristHud";
         if (configuration.LockHud)
             Flags |= ImGuiWindowFlags.NoMove;
         else

@@ -25,6 +25,9 @@ public sealed class Plugin : IDalamudPlugin
     [PluginService] internal static INotificationManager NotificationManager { get; private set; } = null!;
     [PluginService] internal static IPluginLog Log { get; private set; } = null!;
 
+    // Shown in window titles so it's obvious which build is loaded; "dev" marks a locally loaded DLL.
+    public static string Version => $"v{typeof(Plugin).Assembly.GetName().Version?.ToString() ?? "?"}{(PluginInterface.IsDev ? " dev" : string.Empty)}";
+
     private const string CommandName = "/monetarist";
     private static readonly TimeSpan StatusInterval = TimeSpan.FromSeconds(30);
 

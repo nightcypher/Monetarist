@@ -44,7 +44,7 @@ public class ConfigWindow : Window, IDisposable
     private string buyListDraft;
     private string lastSeenList;
 
-    public ConfigWindow(Plugin plugin) : base("Monetarist Settings###MonetaristConfig")
+    public ConfigWindow(Plugin plugin) : base($"Monetarist Settings · {Plugin.Version}###MonetaristConfig")
     {
         SizeConstraints = new WindowSizeConstraints
         {
