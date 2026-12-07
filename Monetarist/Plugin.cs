@@ -36,6 +36,7 @@ public sealed class Plugin : IDalamudPlugin
     public SheetSync Sheet { get; init; }
     public TripTracker Trip { get; init; }
     public PurchaseCapture Capture { get; init; }
+    public SaleCapture Sales { get; init; }
     public BuyListResult BuyList { get; private set; } = new(new(), new());
 
     public readonly WindowSystem WindowSystem = new("Monetarist");
@@ -56,6 +57,7 @@ public sealed class Plugin : IDalamudPlugin
         Sheet = new SheetSync(() => (Configuration.SheetUrl, Configuration.SheetPollSeconds));
         Trip = new TripTracker(Configuration, Market);
         Capture = new PurchaseCapture(this);
+        Sales = new SaleCapture(this);
         ApplyBuyList();
 
         ConfigWindow = new ConfigWindow(this);
@@ -95,6 +97,7 @@ public sealed class Plugin : IDalamudPlugin
 
         ConfigWindow.Dispose();
         HudWindow.Dispose();
+        Sales.Dispose();
         Capture.Dispose();
         Sheet.Dispose();
         Market.Dispose();

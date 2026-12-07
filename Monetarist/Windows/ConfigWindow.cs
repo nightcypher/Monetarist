@@ -113,6 +113,11 @@ public class ConfigWindow : Window, IDisposable
 
         ImGui.Spacing();
 
+        if (Section("Sales"))
+            DrawSales();
+
+        ImGui.Spacing();
+
         if (Section("Display"))
             DrawDisplay();
     }
@@ -381,6 +386,85 @@ public class ConfigWindow : Window, IDisposable
             ImGui.TreePop();
         }
     }
+
+    private int saleItem;
+    private int saleQty = 1;
+    private int saleGil;
+    private string historyDump = string.Empty;
+
+    private void DrawSales()
+    {
+        var trip = plugin.Trip;
+        ImGui.TextColored(DimText, "Retainer sales of items on your list count from the trip's start, also after End trip.");
+        ImGui.TextColored(GoldText, $"This trip: sold {trip.SoldUnits:N0}, earned {trip.Earned:N0} gil after fees");
+        foreach (var s in trip.TripSales.Reverse().Take(8))
+            ImGui.TextColored(DimText, $"{DateTimeOffset.FromUnixTimeMilliseconds(s.At).LocalDateTime:HH:mm} {s.Qty}x {s.Item}{(s.Hq ? " HQ" : string.Empty)} for {s.Net:N0} ({s.Method})");
+
+        ImGui.Spacing();
+        ImGui.TextUnformatted("Add a sale by hand (sold while offline, or before this was installed):");
+        var entries = trip.Entries;
+        if (entries.Count == 0)
+        {
+            ImGui.TextColored(DimText, "Your buy list is empty.");
+        }
+        else
+        {
+            saleItem = Math.Clamp(saleItem, 0, entries.Count - 1);
+            ImGui.SetNextItemWidth(220);
+            if (ImGui.BeginCombo("##saleItem", Label(entries[saleItem])))
+            {
+                for (var i = 0; i < entries.Count; i++)
+                {
+                    if (ImGui.Selectable(Label(entries[i]), i == saleItem))
+                        saleItem = i;
+                }
+
+                ImGui.EndCombo();
+            }
+
+            ImGui.SameLine();
+            ImGui.SetNextItemWidth(70);
+            ImGui.InputInt("qty##saleQty", ref saleQty, 0);
+            ImGui.SameLine();
+            ImGui.SetNextItemWidth(100);
+            ImGui.InputInt("gil after fees##saleGil", ref saleGil, 0);
+            ImGui.SameLine();
+            if (ImGui.Button("Add sale") && saleQty > 0 && saleGil > 0)
+            {
+                var e = entries[saleItem];
+                if (plugin.Sales.Add(e.ItemId, e.Hq, saleQty, saleGil, "by hand"))
+                {
+                    saleQty = 1;
+                    saleGil = 0;
+                }
+            }
+        }
+
+        ImGui.Spacing();
+        if (ImGui.TreeNode("Sale History reader (testing)"))
+        {
+            ImGui.TextColored(DimText, "Open a retainer's Sale History at a summoning bell, then press Read. Share the result so offline sales can be imported automatically.");
+            if (ImGui.SmallButton("Read Sale History"))
+            {
+                historyDump = plugin.Sales.DumpHistory();
+                ImGui.SetClipboardText(historyDump);
+            }
+
+            if (historyDump.Length > 0)
+            {
+                ImGui.SameLine();
+                ImGui.TextColored(GoldText, "Copied to clipboard.");
+                ImGui.TextWrapped(historyDump.Length > 1500 ? historyDump[..1500] + "..." : historyDump);
+            }
+
+            ImGui.TreePop();
+        }
+
+        if (ImGui.SmallButton("Copy detection log"))
+            ImGui.SetClipboardText(string.Join(Environment.NewLine, plugin.Capture.Log));
+    }
+
+    private static string Label(BuyEntry e) => e.Hq ? $"{e.Name} (HQ)" : e.Name;
 
     private void DrawDisplay()
     {

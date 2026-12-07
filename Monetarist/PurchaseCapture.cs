@@ -277,6 +277,8 @@ public sealed class PurchaseCapture : IDisposable
         plugin.Trip.ForceUpdate();
     }
 
+    public void Note(string line) => AddLog(line);
+
     private void AddLog(string line)
     {
         log.AddFirst($"{DateTime.Now:HH:mm:ss} {line}");

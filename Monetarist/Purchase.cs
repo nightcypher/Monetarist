@@ -50,3 +50,22 @@ public class Purchase
 
     public Purchase Copy() => (Purchase)MemberwiseClone();
 }
+
+[Serializable]
+public class Sale
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public long At { get; set; }
+    public string Seller { get; set; } = string.Empty;
+    public uint ItemId { get; set; }
+    public string Item { get; set; } = string.Empty;
+    public bool Hq { get; set; }
+    public int Qty { get; set; }
+
+    // Gil received, after the market's fees.
+    public long Net { get; set; }
+
+    public string Method { get; set; } = string.Empty;
+
+    public string KeyOf() => $"{ItemId}:{(Hq ? "HQ" : "NQ")}";
+}

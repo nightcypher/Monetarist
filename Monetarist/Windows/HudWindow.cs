@@ -118,6 +118,26 @@ public class HudWindow : Window, IDisposable
         ImGui.SameLine();
         ImGui.TextColored(DimText, $"· {trip.ItemsDone}/{trip.Rows.Count} done");
 
+        if (trip.SoldUnits > 0)
+        {
+            Theme.Icon(FontAwesomeIcon.Coins, GoldText);
+            ImGui.TextUnformatted($"Sold {trip.SoldUnits:N0} · earned {trip.Earned:N0} ·");
+            ImGui.SameLine();
+            ImGui.TextColored(trip.RealProfit >= 0 ? GoodText : GoneText, $"profit {trip.RealProfit:+#,0;-#,0;0}");
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Gil received from sales (after market fees) minus what those units cost you.");
+        }
+
+        if (plugin.Sales.SoldAway)
+        {
+            ImGui.TextColored(GoldText, "Items sold while you were offline aren't counted.");
+            ImGui.SameLine();
+            if (ImGui.SmallButton("OK"))
+                plugin.Sales.SoldAway = false;
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Check each retainer's Sale History at a summoning bell, and add missed sales under Settings > Sales.");
+        }
+
         if (!trip.IsSeller)
         {
             var here = trip.Rows.Count(r => r.Remaining > 0 && r.Entry.BuyOn(trip.CurrentWorld));
@@ -129,8 +149,9 @@ public class HudWindow : Window, IDisposable
     private void DrawTable(TripTracker trip)
     {
         var seller = trip.IsSeller;
+        var selling = trip.SoldUnits > 0;
         const ImGuiTableFlags flags = ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerV;
-        if (!ImGui.BeginTable("##MonetaristRows", seller ? 9 : 8, flags))
+        if (!ImGui.BeginTable("##MonetaristRows", 8 + (seller ? 1 : 0) + (selling ? 1 : 0), flags))
             return;
 
         ImGui.TableSetupColumn("Item");
@@ -143,6 +164,8 @@ public class HudWindow : Window, IDisposable
         ImGui.TableSetupColumn(trip.SellWorld);
         ImGui.TableSetupColumn("Profit/u");
         ImGui.TableSetupColumn("Margin");
+        if (selling)
+            ImGui.TableSetupColumn("Sold");
         ImGui.TableHeadersRow();
 
         foreach (var row in trip.Rows)
@@ -197,6 +220,21 @@ public class HudWindow : Window, IDisposable
 
             ImGui.TableNextColumn();
             ImGui.TextColored(color, row.SellPrice > 0 ? $"{row.MarginPercent:0}%" : "-");
+
+            if (selling)
+            {
+                ImGui.TableNextColumn();
+                if (row.Sold > 0)
+                {
+                    ImGui.TextColored(row.Sold >= row.Bought && row.Bought > 0 ? GoodText : GoldText, $"{row.Sold}/{row.Bought}");
+                    if (ImGui.IsItemHovered())
+                        ImGui.SetTooltip($"Earned {row.Earned:N0} gil after fees, {row.Earned / (double)row.Sold:N0} each.");
+                }
+                else
+                {
+                    ImGui.TextColored(DimText, "-");
+                }
+            }
         }
 
         ImGui.EndTable();

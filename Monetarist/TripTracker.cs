@@ -25,7 +25,9 @@ public sealed record TripRow(
     double MarginPercent,
     bool ProfitFromActual,
     int OddSales,
-    RowState State);
+    RowState State,
+    int Sold,
+    long Earned);
 
 public sealed class TripTracker
 {
@@ -58,6 +60,13 @@ public sealed class TripTracker
     public int SlotsNeeded { get; private set; }
     public int ItemsDone { get; private set; }
     public int Incoming { get; private set; }
+    public int SoldUnits { get; private set; }
+    public long Earned { get; private set; }
+
+    // Gil received from sales minus what those units cost (average paid, or max price if unknown).
+    public double RealProfit { get; private set; }
+
+    public IReadOnlyList<Sale> TripSales { get; private set; } = Array.Empty<Sale>();
     public double SellerTaxPercent { get; private set; }
     public bool SellerTaxIsLive { get; private set; }
 
@@ -104,6 +113,13 @@ public sealed class TripTracker
         var byKey = TripPurchases.GroupBy(p => p.KeyOf()).ToDictionary(
             g => g.Key,
             g => (Qty: g.Sum(p => p.Qty), Cost: g.Sum(p => p.Cost(configuration.BuyerTaxPercent))));
+
+        // Sales count from the trip's start, including after "End trip": that's when selling happens.
+        TripSales = configuration.Sales.Where(s => s.At >= configuration.TripStart && configuration.TripStart > 0).ToList();
+        var soldByKey = TripSales.GroupBy(s => s.KeyOf()).ToDictionary(
+            g => g.Key,
+            g => (Qty: g.Sum(s => s.Qty), Net: g.Sum(s => s.Net)));
+        double realProfit = 0;
 
         var prices = market.World == SellWorld ? market.Items : null;
         var k = Math.Max(1.5, configuration.OutlierK);
@@ -161,7 +177,10 @@ public sealed class TripTracker
             if (finished)
                 state = RowState.Done;
 
-            rows.Add(new TripRow(entry, have, boughtQty, remaining, avgCost, sell, profit, margin, avgCost > 0, odd, state));
+            soldByKey.TryGetValue(entry.Key, out var sold);
+            realProfit += sold.Net - sold.Qty * costEach;
+
+            rows.Add(new TripRow(entry, have, boughtQty, remaining, avgCost, sell, profit, margin, avgCost > 0, odd, state, sold.Qty, sold.Net));
         }
 
         Rows = rows;
@@ -170,6 +189,9 @@ public sealed class TripTracker
         SlotsNeeded = slotsNeeded;
         ItemsDone = done;
         Incoming = incoming;
+        SoldUnits = rows.Sum(r => r.Sold);
+        Earned = rows.Sum(r => r.Earned);
+        RealProfit = realProfit;
     }
 
     // This trip's purchases: the sheet's rows plus anything captured here that hasn't round-tripped yet.

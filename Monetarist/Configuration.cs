@@ -51,6 +51,7 @@ public class Configuration : IPluginConfiguration
     public long BuyListUpdated { get; set; }
 
     public List<Purchase> Purchases { get; set; } = new();
+    public List<Sale> Sales { get; set; } = new();
 
     public bool SheetEnabled => SheetSync.TryParseLink(SheetUrl, out _, out _);
 
