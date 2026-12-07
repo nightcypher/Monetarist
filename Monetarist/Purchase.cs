@@ -9,6 +9,13 @@ public enum Role
     Seller,
 }
 
+public enum TrackingMode
+{
+    Automatic,
+    Ask,
+    Off,
+}
+
 public enum DetectionMode
 {
     Both,

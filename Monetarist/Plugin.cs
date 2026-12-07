@@ -22,6 +22,7 @@ public sealed class Plugin : IDalamudPlugin
     [PluginService] internal static IChatGui ChatGui { get; private set; } = null!;
     [PluginService] internal static IGameGui GameGui { get; private set; } = null!;
     [PluginService] internal static IDtrBar DtrBar { get; private set; } = null!;
+    [PluginService] internal static INotificationManager NotificationManager { get; private set; } = null!;
     [PluginService] internal static IPluginLog Log { get; private set; } = null!;
 
     private const string CommandName = "/monetarist";
@@ -62,7 +63,7 @@ public sealed class Plugin : IDalamudPlugin
 
         CommandManager.AddHandler(CommandName, new CommandInfo(OnCommand)
         {
-            HelpMessage = "Toggle the trip HUD. '/monetarist config' opens settings, '/monetarist start' starts a new trip.",
+            HelpMessage = "Toggle the trip HUD. '/monetarist config' opens settings, '/monetarist start' and '/monetarist end' start and end a trip.",
         });
 
         PluginInterface.UiBuilder.Draw += WindowSystem.Draw;
@@ -124,6 +125,15 @@ public sealed class Plugin : IDalamudPlugin
             Sheet.StartTrip(Configuration.TripStart);
     }
 
+    public void EndTrip()
+    {
+        Configuration.TripEnd = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        Configuration.Save();
+        Trip.ForceUpdate();
+        if (Configuration.SheetEnabled)
+            Sheet.EndTrip(Configuration.TripEnd);
+    }
+
     private void OnCommand(string command, string args)
     {
         switch (args.Trim().ToLowerInvariant())
@@ -133,6 +143,9 @@ public sealed class Plugin : IDalamudPlugin
                 break;
             case "start":
                 StartTrip();
+                break;
+            case "end":
+                EndTrip();
                 break;
             default:
                 ToggleMainUi();
@@ -190,6 +203,12 @@ public sealed class Plugin : IDalamudPlugin
             {
                 Configuration.TripStart = data.TripStart;
                 Trip.CaptureBaseline();
+                changed = true;
+            }
+
+            if (data.TripEnd > Configuration.TripEnd)
+            {
+                Configuration.TripEnd = data.TripEnd;
                 changed = true;
             }
 

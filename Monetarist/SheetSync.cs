@@ -17,6 +17,7 @@ public sealed record SheetData(
     IReadOnlyList<Purchase> Purchases,
     IReadOnlyList<SheetStatus> Status,
     long TripStart,
+    long TripEnd,
     string ListText,
     long ListUpdated,
     string SellWorld,
@@ -116,6 +117,8 @@ public sealed class SheetSync : IDisposable
     }
 
     public void StartTrip(long at) => Send(new JsonObject { ["action"] = "startTrip", ["at"] = at });
+
+    public void EndTrip(long at) => Send(new JsonObject { ["action"] = "endTrip", ["at"] = at });
 
     public void SetList(string text, long at) => Send(new JsonObject { ["action"] = "setList", ["text"] = text, ["at"] = at });
 
@@ -267,6 +270,7 @@ public sealed class SheetSync : IDisposable
             purchases,
             status,
             (long)Num(root, "tripStart"),
+            (long)Num(root, "tripEnd"),
             Str(root, "listText"),
             (long)Num(root, "listUpdated"),
             Str(root, "sellWorld"),

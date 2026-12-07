@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Dalamud.Bindings.ImGui;
 using Dalamud.Game.Chat;
+using Dalamud.Interface.ImGuiNotification;
+using Dalamud.Interface.ImGuiNotification.EventArgs;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using Lumina.Excel.Sheets;
 
@@ -10,6 +13,7 @@ namespace Monetarist;
 // Watches this client's own market board purchases two ways and merges them:
 // the game's purchase log message (item, quantity, sometimes gil) and the inventory/gil
 // delta seen while the board is open (gil actually paid, tax included).
+// Each purchase then waits on a notification card where the player can flip whether it counts.
 public sealed class PurchaseCapture : IDisposable
 {
     // LogMessage rows that read "You purchase ..." with lnum1 = item, lnum2 = quantity, lnum3 = gil.
@@ -20,14 +24,25 @@ public sealed class PurchaseCapture : IDisposable
     private static readonly TimeSpan BoardGrace = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan PairWindow = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan MergeWindow = TimeSpan.FromSeconds(4);
+    private static readonly TimeSpan CardTime = TimeSpan.FromSeconds(8);
     private static readonly TimeSpan Interval = TimeSpan.FromMilliseconds(200);
     private static readonly string[] BoardAddons = { "ItemSearchResult", "ItemSearch" };
+
+    private sealed class Card
+    {
+        public required bool DefaultTrack;
+        public bool? Decision;
+        public bool Resolved;
+        public readonly List<Purchase> Purchases = new();
+        public IActiveNotification? Active;
+    }
 
     private readonly Plugin plugin;
     private readonly Dictionary<string, int> lastCounts = new();
     private readonly List<(DateTime At, BuyEntry Entry, int Qty)> itemGains = new();
     private readonly List<(DateTime At, long Gil)> gilSpends = new();
     private readonly List<(DateTime At, Purchase Purchase)> fresh = new();
+    private readonly Dictionary<bool, Card> openCards = new();
     private readonly LinkedList<string> log = new();
 
     private long lastGil = -1;
@@ -42,9 +57,11 @@ public sealed class PurchaseCapture : IDisposable
 
     public IEnumerable<string> Log => log;
 
+    public int Waiting => fresh.Count + openCards.Values.Sum(c => c.Purchases.Count);
+
     private Configuration Configuration => plugin.Configuration;
 
-    private bool Active => Configuration.Role != Role.Seller;
+    private bool Active => Configuration.Role != Role.Seller && Configuration.TripActive && Configuration.Tracking != TrackingMode.Off;
 
     private bool BoardRecent => DateTime.UtcNow - boardSeen < BoardGrace;
 
@@ -63,7 +80,10 @@ public sealed class PurchaseCapture : IDisposable
 
         Commit(now);
         if (!Active || !Plugin.ClientState.IsLoggedIn)
+        {
+            ResetCounts();
             return;
+        }
 
         if (BoardAddons.Any(name => Plugin.GameGui.GetAddonByName(name) is { IsNull: false, IsVisible: true }))
             boardSeen = now;
@@ -178,15 +198,79 @@ public sealed class PurchaseCapture : IDisposable
     private void Commit(DateTime now)
     {
         var ready = fresh.Where(f => now - f.At > MergeWindow).ToList();
-        if (ready.Count == 0)
-            return;
-
         foreach (var item in ready)
         {
             fresh.Remove(item);
-            Configuration.Purchases.Add(item.Purchase);
+            var onList = plugin.Trip.Entries.Any(e => e.Key == item.Purchase.KeyOf());
+            AddToCard(onList && Configuration.Tracking == TrackingMode.Automatic, onList, item.Purchase);
+        }
+    }
+
+    private void AddToCard(bool defaultTrack, bool onList, Purchase purchase)
+    {
+        if (openCards.TryGetValue(defaultTrack, out var card) && !card.Resolved && card.Active != null)
+        {
+            card.Purchases.Add(purchase);
+            card.Active.Content = CardText(card, onList);
+            card.Active.ExtendBy(TimeSpan.FromSeconds(4));
+            return;
         }
 
+        card = new Card { DefaultTrack = defaultTrack };
+        card.Purchases.Add(purchase);
+        openCards[defaultTrack] = card;
+
+        var active = Plugin.NotificationManager.AddNotification(new Notification
+        {
+            Title = defaultTrack ? "Monetarist · tracking" : "Monetarist · not tracked yet",
+            Content = CardText(card, onList),
+            Type = defaultTrack ? NotificationType.Success : NotificationType.Info,
+            InitialDuration = CardTime,
+            UserDismissable = true,
+        });
+        card.Active = active;
+        active.DrawActions += args => DrawCardButton(card);
+        active.Dismiss += args => Resolve(card, args);
+    }
+
+    private static string CardText(Card card, bool onList)
+    {
+        var cost = card.Purchases.Sum(p => p.Paid > 0 ? p.Paid : p.UnitPrice * p.Qty);
+        var gil = cost > 0 ? $" · {cost:N0} gil" : string.Empty;
+        var head = card.Purchases.Count == 1
+            ? $"Bought {card.Purchases[0].Qty} × {Label(card.Purchases[0])}{gil}"
+            : $"{card.Purchases.Count} purchases{gil}\n{string.Join(", ", card.Purchases.Select(p => $"{Label(p)} ×{p.Qty}"))}";
+        var tail = card.DefaultTrack ? "Counts toward the trip." : onList ? "Press Track to count it." : "Not on your list. Press Track to count it anyway.";
+        return $"{head}\n{tail}";
+    }
+
+    private static string Label(Purchase p) => p.Hq ? $"{p.Item} (HQ)" : p.Item;
+
+    private static void DrawCardButton(Card card)
+    {
+        if (card.Resolved)
+            return;
+        if (ImGui.Button(card.DefaultTrack ? "Don't track" : "Track"))
+        {
+            card.Decision = !card.DefaultTrack;
+            card.Active?.DismissNow();
+        }
+    }
+
+    private void Resolve(Card card, INotificationDismissArgs? args)
+    {
+        if (card.Resolved)
+            return;
+        card.Resolved = true;
+        if (openCards.TryGetValue(card.DefaultTrack, out var open) && open == card)
+            openCards.Remove(card.DefaultTrack);
+
+        var track = card.Decision ?? card.DefaultTrack;
+        AddLog($"  {(track ? "tracked" : "not tracked")}: {card.Purchases.Count} purchase(s){(args?.Reason == NotificationDismissReason.Timeout ? " (timed out)" : string.Empty)}");
+        if (!track)
+            return;
+
+        Configuration.Purchases.AddRange(card.Purchases);
         if (Configuration.Purchases.Count > 2000)
             Configuration.Purchases.RemoveRange(0, Configuration.Purchases.Count - 2000);
         Configuration.Save();
@@ -196,12 +280,28 @@ public sealed class PurchaseCapture : IDisposable
     private void AddLog(string line)
     {
         log.AddFirst($"{DateTime.Now:HH:mm:ss} {line}");
-        while (log.Count > 30)
+        while (log.Count > 40)
             log.RemoveLast();
     }
 
     public void Dispose()
     {
         Plugin.ChatGui.LogMessage -= OnLogMessage;
+
+        // Unloading mid-card keeps each card's default, so a reload never loses purchases.
+        foreach (var (_, purchase) in fresh)
+        {
+            var onList = plugin.Trip.Entries.Any(e => e.Key == purchase.KeyOf());
+            if (onList && Configuration.Tracking == TrackingMode.Automatic)
+                Configuration.Purchases.Add(purchase);
+        }
+
+        foreach (var card in openCards.Values.ToList())
+        {
+            Resolve(card, null);
+            card.Active?.DismissNow();
+        }
+
+        Configuration.Save();
     }
 }

@@ -33,6 +33,7 @@ public class Configuration : IPluginConfiguration
 
     public Role Role { get; set; } = Role.Solo;
     public DetectionMode Detection { get; set; } = DetectionMode.Both;
+    public TrackingMode Tracking { get; set; } = TrackingMode.Automatic;
 
     // The "Game link" from the sheet's welcome page: the web app URL with ?key=... on the end.
     public string SheetUrl { get; set; } = string.Empty;
@@ -40,6 +41,9 @@ public class Configuration : IPluginConfiguration
 
     // Unix ms of the trip the sheet says is current; newer remote trips re-capture the baseline.
     public long TripStart { get; set; }
+    public long TripEnd { get; set; }
+
+    public bool TripActive => TripStart > TripEnd;
 
     // Unix ms of the buy list text last applied, so a newer list on the sheet replaces it.
     public long BuyListUpdated { get; set; }

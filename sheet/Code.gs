@@ -42,6 +42,7 @@ function doPost(e) {
       setItems(String(p.character || ''), p.items || []);
       if (p.world) setSetting('sellWorld', String(p.world));
     } else if (p.action === 'startTrip') setSetting('tripStart', Number(p.at) || Date.now());
+    else if (p.action === 'endTrip') setSetting('tripEnd', Number(p.at) || Date.now());
     else if (p.action === 'setList') {
       setSetting('listText', String(p.text || ''));
       setSetting('listUpdated', Number(p.at) || Date.now());
@@ -96,6 +97,7 @@ function list() {
     purchases: purchases,
     status: items,
     tripStart: Number(settings.tripStart) || 0,
+    tripEnd: Number(settings.tripEnd) || 0,
     listText: String(settings.listText || ''),
     listUpdated: Number(settings.listUpdated) || 0,
     sellWorld: String(settings.sellWorld || ''),

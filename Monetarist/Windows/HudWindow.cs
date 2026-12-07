@@ -68,6 +68,20 @@ public class HudWindow : Window, IDisposable
 
     private void DrawHeader(TripTracker trip)
     {
+        if (!trip.IsSeller)
+        {
+            var recording = configuration.TripActive && configuration.Tracking != TrackingMode.Off;
+            ImGui.TextColored(recording ? GoodText : DimText, recording
+                ? configuration.Tracking == TrackingMode.Ask ? "Recording (asks each time)" : "Recording purchases"
+                : !configuration.TripActive ? "Not recording: no trip running" : "Not recording: tracking is off");
+            var waiting = plugin.Capture.Waiting;
+            if (waiting > 0)
+            {
+                ImGui.SameLine();
+                ImGui.TextColored(GoldText, $"· {waiting} waiting on a card");
+            }
+        }
+
         ImGui.TextColored(trip.Visiting ? GoldText : DimText, trip.Visiting ? $"Visiting {trip.CurrentWorld}" : $"On {trip.CurrentWorld}");
         ImGui.SameLine();
         ImGui.TextColored(DimText, $"· home {trip.HomeWorld} · selling on {trip.SellWorld}");
@@ -231,12 +245,22 @@ public class HudWindow : Window, IDisposable
                 ImGui.TextColored(DimText, "Connecting to the sheet...");
         }
 
-        if (ImGui.SmallButton("Start trip"))
-            plugin.StartTrip();
-        if (ImGui.IsItemHovered())
-            ImGui.SetTooltip(configuration.SheetEnabled
-                ? "Start a new trip for both clients: counts and spending start from zero."
-                : "Count from zero: items already in your bags won't count as bought.");
+        if (configuration.TripActive)
+        {
+            if (ImGui.SmallButton("End trip"))
+                plugin.EndTrip();
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Stop recording purchases. The totals stay until you start the next trip.");
+        }
+        else
+        {
+            if (ImGui.SmallButton("Start trip"))
+                plugin.StartTrip();
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip(configuration.SheetEnabled
+                    ? "Start a new trip for both clients: counts and spending start from zero."
+                    : "Count from zero: items already in your bags won't count as bought.");
+        }
         ImGui.SameLine();
         if (ImGui.SmallButton("Refresh"))
         {

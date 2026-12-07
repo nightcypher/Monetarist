@@ -23,6 +23,13 @@ public class ConfigWindow : Window, IDisposable
         "Seller: this character receives and sells",
     };
 
+    private static readonly string[] TrackingLabels =
+    {
+        "Automatically (a card lets you say no)",
+        "Ask me each time (a card lets you say yes)",
+        "Off (record nothing)",
+    };
+
     private static readonly string[] DetectionLabels =
     {
         "Both (recommended)",
@@ -166,17 +173,29 @@ public class ConfigWindow : Window, IDisposable
             buyListDraft = ImGui.GetClipboardText();
 
         ImGui.SameLine();
-        if (ImGui.Button("Start trip"))
-            plugin.StartTrip();
-        if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("Count from zero: items already in your bags and earlier purchases won't count.");
+        if (configuration.TripActive)
+        {
+            if (ImGui.Button("End trip"))
+                plugin.EndTrip();
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Stop recording purchases. The totals stay until you start the next trip.");
+        }
+        else
+        {
+            if (ImGui.Button("Start trip"))
+                plugin.StartTrip();
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Count from zero: items already in your bags and earlier purchases won't count.");
+        }
 
         var result = plugin.BuyList;
         ImGui.TextColored(GoldText, $"{result.Entries.Count} item(s) on the list");
         if (configuration.TripStart > 0)
         {
             ImGui.SameLine();
-            ImGui.TextColored(DimText, $"· trip started {DateTimeOffset.FromUnixTimeMilliseconds(configuration.TripStart).LocalDateTime:g}");
+            ImGui.TextColored(DimText, configuration.TripActive
+                ? $"· trip running since {DateTimeOffset.FromUnixTimeMilliseconds(configuration.TripStart).LocalDateTime:g}"
+                : $"· last trip ended {DateTimeOffset.FromUnixTimeMilliseconds(configuration.TripEnd).LocalDateTime:g}");
         }
 
         foreach (var error in result.Errors)
@@ -291,6 +310,23 @@ public class ConfigWindow : Window, IDisposable
             return;
         }
 
+        ImGui.SetNextItemWidth(320);
+        if (ImGui.BeginCombo("Track purchases", TrackingLabels[(int)configuration.Tracking]))
+        {
+            foreach (var mode in Enum.GetValues<TrackingMode>())
+            {
+                if (ImGui.Selectable(TrackingLabels[(int)mode], mode == configuration.Tracking))
+                {
+                    configuration.Tracking = mode;
+                    configuration.Save();
+                }
+            }
+
+            ImGui.EndCombo();
+        }
+
+        ImGui.TextColored(DimText, "After each purchase a card shows for a few seconds. Items not on your list are only counted if you press Track.");
+
         ImGui.SetNextItemWidth(260);
         if (ImGui.BeginCombo("Detect purchases by", DetectionLabels[(int)configuration.Detection]))
         {
@@ -306,7 +342,7 @@ public class ConfigWindow : Window, IDisposable
             ImGui.EndCombo();
         }
 
-        ImGui.TextColored(DimText, "Only purchases made while the market board is open are recorded.");
+        ImGui.TextColored(DimText, "Only purchases made on the market board during a trip are recorded.");
 
         var trip = plugin.Trip.TripPurchases;
         ImGui.TextColored(GoldText, $"This trip: {trip.Count} purchase(s), {plugin.Trip.Spent:N0} gil");
