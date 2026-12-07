@@ -128,16 +128,6 @@ public class HudWindow : Window, IDisposable
                 ImGui.SetTooltip("Gil received from sales (after market fees) minus what those units cost you.");
         }
 
-        if (plugin.Sales.SoldAway)
-        {
-            ImGui.TextColored(GoldText, "Items sold while you were offline aren't counted.");
-            ImGui.SameLine();
-            if (ImGui.SmallButton("OK"))
-                plugin.Sales.SoldAway = false;
-            if (ImGui.IsItemHovered())
-                ImGui.SetTooltip("Check each retainer's Sale History at a summoning bell, and add missed sales under Settings > Sales.");
-        }
-
         if (!trip.IsSeller)
         {
             var here = trip.Rows.Count(r => r.Remaining > 0 && r.Entry.BuyOn(trip.CurrentWorld));

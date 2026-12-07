@@ -17,8 +17,9 @@ public sealed class SaleCapture : IDisposable
     private const uint SoldMany = 745;
     private const uint SoldOne = 748;
 
-    // "Gil earned from market sales has been entrusted to your retainer." Shown after sales made while away.
-    private const uint SoldWhileAway = 4578;
+    // "Gil earned from market sales has been entrusted to your retainer." Shown when calling a retainer
+    // after any sale, online or not, so it can't tell offline sales apart; it's only logged.
+    private const uint GilEntrusted = 4578;
 
     private const uint HqOffset = 1_000_000;
     private const string HistoryAddon = "RetainerHistory";
@@ -31,18 +32,14 @@ public sealed class SaleCapture : IDisposable
         Plugin.ChatGui.LogMessage += OnLogMessage;
     }
 
-    // True once the game says sales happened while this client was offline; the HUD asks you to check Sale History.
-    public bool SoldAway { get; set; }
-
     private Configuration Configuration => plugin.Configuration;
 
     private void OnLogMessage(ILogMessage message)
     {
         var id = message.LogMessageId;
-        if (id == SoldWhileAway)
+        if (id == GilEntrusted)
         {
-            SoldAway = true;
-            plugin.Capture.Note($"sale #{id}: sales happened while you were away");
+            plugin.Capture.Note($"sale #{id}: sale gil handed to your retainer");
             return;
         }
 
