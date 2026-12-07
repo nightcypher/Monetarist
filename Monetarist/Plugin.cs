@@ -119,6 +119,7 @@ public sealed class Plugin : IDalamudPlugin
         Configuration.BuyListUpdated = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         Configuration.Save();
         ApplyBuyList();
+        Trip.BaselineNewEntries();
         if (Configuration.SheetEnabled)
             Sheet.SetList(text, Configuration.BuyListUpdated);
     }
@@ -223,6 +224,7 @@ public sealed class Plugin : IDalamudPlugin
                 Configuration.BuyListText = data.ListText;
                 Configuration.BuyListUpdated = data.ListUpdated;
                 ApplyBuyList();
+                Trip.BaselineNewEntries();
                 changed = true;
             }
 

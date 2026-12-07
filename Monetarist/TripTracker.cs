@@ -219,13 +219,34 @@ public sealed class TripTracker
         configuration.Baseline.Clear();
         foreach (var entry in Entries)
         {
-            var count = inventory->GetInventoryItemCount(entry.ItemId, entry.Hq);
-            if (count > 0)
-                configuration.Baseline[entry.Key] = count;
+            configuration.Baseline[entry.Key] = inventory->GetInventoryItemCount(entry.ItemId, entry.Hq);
         }
 
         configuration.Save();
         ForceUpdate();
+    }
+
+    // An item added to the list mid-trip starts from what's in the bags now, so stock you already had isn't "bought".
+    public unsafe void BaselineNewEntries()
+    {
+        var inventory = InventoryManager.Instance();
+        if (inventory == null || configuration.TripStart <= 0 || !Plugin.ClientState.IsLoggedIn)
+            return;
+
+        var added = false;
+        foreach (var entry in Entries)
+        {
+            if (configuration.Baseline.ContainsKey(entry.Key))
+                continue;
+            configuration.Baseline[entry.Key] = inventory->GetInventoryItemCount(entry.ItemId, entry.Hq);
+            added = true;
+        }
+
+        if (added)
+        {
+            configuration.Save();
+            ForceUpdate();
+        }
     }
 
     public void ClearBaseline()
