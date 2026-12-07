@@ -48,6 +48,9 @@ public sealed class Plugin : IDalamudPlugin
     private SheetData? seenSheet;
     private string lastStatus = string.Empty;
     private DateTime lastStatusSent = DateTime.MinValue;
+    private long pushedTripStart;
+    private long pushedTripEnd;
+    private long pushedList;
 
     public Plugin()
     {
@@ -242,6 +245,26 @@ public sealed class Plugin : IDalamudPlugin
                 changed = true;
             }
 
+            // A sheet linked mid-trip, or one that missed an update, catches up from this client.
+            if (Configuration.TripStart > data.TripStart && pushedTripStart != Configuration.TripStart)
+            {
+                pushedTripStart = Configuration.TripStart;
+                Sheet.StartTrip(Configuration.TripStart, Trip.CharacterName);
+            }
+
+            if (Configuration.TripEnd > data.TripEnd && pushedTripEnd != Configuration.TripEnd)
+            {
+                pushedTripEnd = Configuration.TripEnd;
+                Sheet.EndTrip(Configuration.TripEnd, Trip.CharacterName);
+            }
+
+            var listAt = Math.Max(1, Configuration.BuyListUpdated);
+            if (Configuration.BuyListText.Length > 0 && (listAt > data.ListUpdated || data.ListText.Length == 0) && pushedList != listAt)
+            {
+                pushedList = listAt;
+                Sheet.SetList(Configuration.BuyListText, listAt, Trip.CharacterName);
+            }
+
             Trip.ForceUpdate();
         }
 
@@ -249,10 +272,10 @@ public sealed class Plugin : IDalamudPlugin
             Configuration.Save();
     }
 
-    // The seller reports what has arrived so the buyer and the dashboard can see it.
+    // The seller (or a solo player) reports each item's state so the buyer and the dashboard can see it.
     private void PushStatus()
     {
-        if (!Configuration.SheetEnabled || Configuration.Role != Role.Seller || !Trip.Loaded || Trip.Rows.Count == 0)
+        if (!Configuration.SheetEnabled || Configuration.Role == Role.Buyer || !Trip.Loaded || Trip.Rows.Count == 0)
             return;
         if (DateTime.UtcNow - lastStatusSent < StatusInterval)
             return;
