@@ -1,0 +1,360 @@
+using System;
+using System.Linq;
+using System.Numerics;
+using Dalamud.Bindings.ImGui;
+using Dalamud.Interface.Windowing;
+
+namespace Monetarist.Windows;
+
+public class ConfigWindow : Window, IDisposable
+{
+    private readonly Plugin plugin;
+    private readonly Configuration configuration;
+
+    private static readonly string[] Cities =
+    {
+        "Limsa Lominsa", "Gridania", "Ul'dah", "Ishgard", "Kugane", "Crystarium", "Old Sharlayan", "Tuliyollal",
+    };
+
+    private static readonly string[] RoleLabels =
+    {
+        "Solo: one character travels, buys and sells",
+        "Buyer: this character buys, another sells",
+        "Seller: this character receives and sells",
+    };
+
+    private static readonly string[] DetectionLabels =
+    {
+        "Both (recommended)",
+        "Purchase message only",
+        "Gil and inventory change only",
+    };
+
+    private static readonly Vector4 GoldText = new(1.00f, 0.84f, 0.30f, 1.00f);
+    private static readonly Vector4 DimText = new(0.60f, 0.60f, 0.65f, 1.00f);
+    private static readonly Vector4 WarnText = new(1.00f, 0.60f, 0.35f, 1.00f);
+
+    private string buyListDraft;
+    private string lastSeenList;
+
+    public ConfigWindow(Plugin plugin) : base("Monetarist Settings###MonetaristConfig")
+    {
+        SizeConstraints = new WindowSizeConstraints
+        {
+            MinimumSize = new Vector2(560, 420),
+            MaximumSize = new Vector2(1200, 1400),
+        };
+        this.plugin = plugin;
+        configuration = plugin.Configuration;
+        buyListDraft = configuration.BuyListText;
+        lastSeenList = configuration.BuyListText;
+    }
+
+    public void Dispose() { }
+
+    public override void Draw()
+    {
+        // A list arriving from the sheet replaces the draft unless you're mid-edit.
+        if (lastSeenList != configuration.BuyListText)
+        {
+            if (buyListDraft == lastSeenList)
+                buyListDraft = configuration.BuyListText;
+            lastSeenList = configuration.BuyListText;
+        }
+
+        if (ImGui.CollapsingHeader("Role and sharing", ImGuiTreeNodeFlags.DefaultOpen))
+            DrawSharing();
+
+        ImGui.Spacing();
+
+        if (ImGui.CollapsingHeader("Buy list", ImGuiTreeNodeFlags.DefaultOpen))
+            DrawBuyList();
+
+        ImGui.Spacing();
+
+        if (ImGui.CollapsingHeader("Taxes"))
+            DrawTaxes();
+
+        ImGui.Spacing();
+
+        if (ImGui.CollapsingHeader("Prices"))
+            DrawPrices();
+
+        ImGui.Spacing();
+
+        if (ImGui.CollapsingHeader("Purchase detection"))
+            DrawDetection();
+
+        ImGui.Spacing();
+
+        if (ImGui.CollapsingHeader("Display"))
+            DrawDisplay();
+    }
+
+    private void DrawSharing()
+    {
+        ImGui.SetNextItemWidth(360);
+        if (ImGui.BeginCombo("Role", RoleLabels[(int)configuration.Role]))
+        {
+            foreach (var role in Enum.GetValues<Role>())
+            {
+                if (ImGui.Selectable(RoleLabels[(int)role], role == configuration.Role))
+                {
+                    configuration.Role = role;
+                    configuration.Save();
+                    plugin.Trip.ForceUpdate();
+                }
+            }
+
+            ImGui.EndCombo();
+        }
+
+        var url = configuration.SheetUrl;
+        ImGui.SetNextItemWidth(-200);
+        if (ImGui.InputTextWithHint("##SheetLink", "Paste the Game link here", ref url, 512, ImGuiInputTextFlags.Password))
+        {
+            configuration.SheetUrl = url.Trim();
+            configuration.Save();
+            plugin.Sheet.RefreshNow();
+        }
+
+        ImGui.SameLine();
+        if (ImGui.Button("Paste link"))
+        {
+            configuration.SheetUrl = ImGui.GetClipboardText().Trim();
+            configuration.Save();
+            plugin.Sheet.RefreshNow();
+        }
+
+        ImGui.SameLine();
+        if (ImGui.Button("Check now"))
+            plugin.Sheet.RefreshNow();
+
+        var sheet = plugin.Sheet;
+        if (configuration.SheetUrl.Length > 0 && !configuration.SheetEnabled)
+            ImGui.TextColored(WarnText, "That isn't a Game link. Copy it again from the sheet's welcome page (it ends in ?key=...).");
+        else if (!configuration.SheetEnabled)
+            ImGui.TextColored(DimText, "No sheet yet: purchases stay on this PC. Paste the Game link to share them.");
+        else if (sheet.LastError != null)
+            ImGui.TextColored(WarnText, sheet.LastError);
+        else if (sheet.Data is { } data)
+            ImGui.TextColored(GoldText, $"Connected · {data.Purchases.Count} purchase(s) on the sheet{(sheet.Pending > 0 ? $" · {sheet.Pending} waiting to send" : string.Empty)}{(configuration.Role == Role.Buyer && data.SellWorld.Length > 0 ? $" · selling on {data.SellWorld}" : string.Empty)}");
+        else
+            ImGui.TextColored(DimText, "Connecting...");
+
+        ImGui.TextColored(DimText, "With a sheet, the buy list and \"Start trip\" are shared: change them on either client.");
+    }
+
+    private void DrawBuyList()
+    {
+        ImGui.TextColored(DimText, BuyList.FormatHelp);
+        ImGui.InputTextMultiline("##BuyList", ref buyListDraft, 32768, new Vector2(-1, 180));
+
+        var changed = buyListDraft != configuration.BuyListText;
+        if (!changed)
+            ImGui.BeginDisabled();
+        if (ImGui.Button("Apply"))
+        {
+            plugin.SetBuyList(buyListDraft);
+            lastSeenList = buyListDraft;
+        }
+        if (!changed)
+            ImGui.EndDisabled();
+
+        ImGui.SameLine();
+        if (ImGui.Button("Paste from clipboard"))
+            buyListDraft = ImGui.GetClipboardText();
+
+        ImGui.SameLine();
+        if (ImGui.Button("Start trip"))
+            plugin.StartTrip();
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Count from zero: items already in your bags and earlier purchases won't count.");
+
+        var result = plugin.BuyList;
+        ImGui.TextColored(GoldText, $"{result.Entries.Count} item(s) on the list");
+        if (configuration.TripStart > 0)
+        {
+            ImGui.SameLine();
+            ImGui.TextColored(DimText, $"· trip started {DateTimeOffset.FromUnixTimeMilliseconds(configuration.TripStart).LocalDateTime:g}");
+        }
+
+        foreach (var error in result.Errors)
+            ImGui.TextColored(WarnText, error);
+    }
+
+    private void DrawTaxes()
+    {
+        var buyerTax = configuration.BuyerTaxPercent;
+        ImGui.SetNextItemWidth(100);
+        if (ImGui.InputFloat("Buyer's tax %", ref buyerTax, 0.5f, 1f, "%.1f"))
+        {
+            configuration.BuyerTaxPercent = Math.Clamp(buyerTax, 0f, 10f);
+            configuration.Save();
+        }
+        ImGui.TextColored(DimText, "0% only when the retainer you buy from is in the same city as the board you use.");
+
+        var live = configuration.UseLiveSellerTax;
+        if (ImGui.Checkbox("Use the live seller's tax for my retainer's city", ref live))
+        {
+            configuration.UseLiveSellerTax = live;
+            configuration.Save();
+        }
+
+        if (configuration.UseLiveSellerTax)
+        {
+            ImGui.SetNextItemWidth(200);
+            if (ImGui.BeginCombo("Retainer city", configuration.RetainerCity))
+            {
+                foreach (var city in Cities)
+                {
+                    var rate = plugin.Market.TaxRates is { } rates && rates.TryGetValue(city, out var r) ? $"  ({r:0}%)" : string.Empty;
+                    if (ImGui.Selectable($"{city}{rate}", city == configuration.RetainerCity))
+                    {
+                        configuration.RetainerCity = city;
+                        configuration.Save();
+                    }
+                }
+
+                ImGui.EndCombo();
+            }
+
+            if (plugin.Market.TaxRates == null)
+                ImGui.TextColored(DimText, "Live rates not loaded yet; using the manual rate below.");
+        }
+
+        var sellerTax = configuration.SellerTaxPercent;
+        ImGui.SetNextItemWidth(100);
+        if (ImGui.InputFloat(configuration.UseLiveSellerTax ? "Seller's tax % (fallback)" : "Seller's tax %", ref sellerTax, 0.5f, 1f, "%.1f"))
+        {
+            configuration.SellerTaxPercent = Math.Clamp(sellerTax, 0f, 10f);
+            configuration.Save();
+        }
+    }
+
+    private void DrawPrices()
+    {
+        var world = configuration.SellWorldOverride;
+        ImGui.SetNextItemWidth(200);
+        if (ImGui.InputTextWithHint("Sell world", "home world", ref world, 32))
+        {
+            configuration.SellWorldOverride = world;
+            configuration.Save();
+        }
+
+        ImGui.SetNextItemWidth(320);
+        if (ImGui.BeginCombo("Sell price based on", PriceStats.BasisLabels[(int)configuration.Basis]))
+        {
+            foreach (var basis in Enum.GetValues<SellBasis>())
+            {
+                if (ImGui.Selectable(PriceStats.BasisLabels[(int)basis], basis == configuration.Basis))
+                {
+                    configuration.Basis = basis;
+                    configuration.Save();
+                }
+            }
+
+            ImGui.EndCombo();
+        }
+
+        var k = configuration.OutlierK;
+        ImGui.SetNextItemWidth(100);
+        if (ImGui.InputFloat("Ignore sales above × median", ref k, 0.5f, 1f, "%.1f"))
+        {
+            configuration.OutlierK = Math.Max(1.5f, k);
+            configuration.Save();
+        }
+        ImGui.TextColored(DimText, "Overpriced (likely RMT) sales are dropped; cheap ones are kept.");
+
+        var warn = configuration.MarginWarnPercent;
+        ImGui.SetNextItemWidth(100);
+        if (ImGui.InputFloat("Thin margin below %", ref warn, 1f, 5f, "%.0f"))
+        {
+            configuration.MarginWarnPercent = Math.Max(0f, warn);
+            configuration.Save();
+        }
+
+        var refresh = configuration.RefreshSeconds;
+        ImGui.SetNextItemWidth(100);
+        if (ImGui.InputInt("Refresh prices every (seconds)", ref refresh, 30, 60))
+        {
+            configuration.RefreshSeconds = Math.Clamp(refresh, 60, 3600);
+            configuration.Save();
+        }
+    }
+
+    private void DrawDetection()
+    {
+        if (configuration.Role == Role.Seller)
+        {
+            ImGui.TextColored(DimText, "Sellers don't record purchases; they read them from the sheet.");
+            return;
+        }
+
+        ImGui.SetNextItemWidth(260);
+        if (ImGui.BeginCombo("Detect purchases by", DetectionLabels[(int)configuration.Detection]))
+        {
+            foreach (var mode in Enum.GetValues<DetectionMode>())
+            {
+                if (ImGui.Selectable(DetectionLabels[(int)mode], mode == configuration.Detection))
+                {
+                    configuration.Detection = mode;
+                    configuration.Save();
+                }
+            }
+
+            ImGui.EndCombo();
+        }
+
+        ImGui.TextColored(DimText, "Only purchases made while the market board is open are recorded.");
+
+        var trip = plugin.Trip.TripPurchases;
+        ImGui.TextColored(GoldText, $"This trip: {trip.Count} purchase(s), {plugin.Trip.Spent:N0} gil");
+        foreach (var p in trip.Reverse().Take(8))
+        {
+            var cost = p.Paid > 0 ? $"paid {p.Paid:N0}" : p.UnitPrice > 0 ? $"@ {p.UnitPrice:N0} each" : "price unknown";
+            ImGui.TextColored(DimText, $"{DateTimeOffset.FromUnixTimeMilliseconds(p.At).LocalDateTime:HH:mm} {p.Qty}x {p.Item}{(p.Hq ? " HQ" : string.Empty)} {cost} ({p.Method})");
+        }
+
+        if (ImGui.TreeNode("Detection log (for checking it works)"))
+        {
+            ImGui.TextColored(DimText, "Every game log message while the board is open. Share this if purchases are missed.");
+            foreach (var line in plugin.Capture.Log)
+                ImGui.TextUnformatted(line);
+            if (ImGui.SmallButton("Copy log"))
+                ImGui.SetClipboardText(string.Join(Environment.NewLine, plugin.Capture.Log));
+            ImGui.TreePop();
+        }
+    }
+
+    private void DrawDisplay()
+    {
+        var hud = configuration.ShowHud;
+        if (ImGui.Checkbox("Show trip HUD", ref hud))
+        {
+            configuration.ShowHud = hud;
+            configuration.Save();
+        }
+
+        var lockHud = configuration.LockHud;
+        if (ImGui.Checkbox("Lock HUD position", ref lockHud))
+        {
+            configuration.LockHud = lockHud;
+            configuration.Save();
+        }
+
+        var hide = configuration.HideCompleted;
+        if (ImGui.Checkbox("Hide finished items", ref hide))
+        {
+            configuration.HideCompleted = hide;
+            configuration.Save();
+        }
+
+        var dtr = configuration.ShowDtrBar;
+        if (ImGui.Checkbox("Show progress in Server Info Bar", ref dtr))
+        {
+            configuration.ShowDtrBar = dtr;
+            configuration.Save();
+        }
+    }
+}

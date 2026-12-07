@@ -1,0 +1,15 @@
+{
+  "Author": "Midnight Noon",
+  "Name": "Monetarist",
+  "Punchline": "A read-only shopping HUD for cross-data-centre market runs.",
+  "Description": "Shows your buy list while you travel: how many of each item you're carrying, your max buy price, the live home-world sell price from Universalis, and the profit per unit after both market taxes. Display only; it never buys, moves or trades for you. Use /monetarist to toggle the HUD, /monetarist config for settings.",
+  "InternalName": "Monetarist",
+  "ApplicableVersion": "any",
+  "DalamudApiLevel": 15,
+  "Tags": [
+    "market board",
+    "universalis",
+    "trading",
+    "overlay"
+  ]
+}

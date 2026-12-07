@@ -1,0 +1,257 @@
+using System;
+using System.Linq;
+using System.Numerics;
+using Dalamud.Bindings.ImGui;
+using Dalamud.Interface.Windowing;
+
+namespace Monetarist.Windows;
+
+public class HudWindow : Window, IDisposable
+{
+    private readonly Plugin plugin;
+    private readonly Configuration configuration;
+
+    private static readonly Vector4 GoldText = new(1.00f, 0.84f, 0.30f, 1.00f);
+    private static readonly Vector4 DimText = new(0.60f, 0.60f, 0.65f, 1.00f);
+    private static readonly Vector4 GoodText = new(0.45f, 0.90f, 0.45f, 1.00f);
+    private static readonly Vector4 ThinText = new(1.00f, 0.75f, 0.25f, 1.00f);
+    private static readonly Vector4 GoneText = new(1.00f, 0.40f, 0.40f, 1.00f);
+    private static readonly Vector4 DoneText = new(0.50f, 0.70f, 0.50f, 0.80f);
+
+    public HudWindow(Plugin plugin)
+        : base("Monetarist##MonetaristHud", ImGuiWindowFlags.AlwaysAutoResize | ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoCollapse)
+    {
+        this.plugin = plugin;
+        configuration = plugin.Configuration;
+    }
+
+    public void Dispose() { }
+
+    public override void PreDraw()
+    {
+        WindowName = $"Monetarist · {configuration.Role}##MonetaristHud";
+        if (configuration.LockHud)
+            Flags |= ImGuiWindowFlags.NoMove;
+        else
+            Flags &= ~ImGuiWindowFlags.NoMove;
+    }
+
+    public override void OnClose()
+    {
+        configuration.ShowHud = false;
+        configuration.Save();
+    }
+
+    public override void Draw()
+    {
+        var trip = plugin.Trip;
+        if (!trip.Loaded)
+        {
+            ImGui.TextColored(DimText, "Waiting for your character to load...");
+            return;
+        }
+
+        DrawHeader(trip);
+        ImGui.Separator();
+
+        if (trip.Rows.Count == 0)
+        {
+            ImGui.TextColored(DimText, "Your buy list is empty.");
+            if (ImGui.Button("Open settings"))
+                plugin.ToggleConfigUi();
+            return;
+        }
+
+        DrawTable(trip);
+        DrawFooter(trip);
+    }
+
+    private void DrawHeader(TripTracker trip)
+    {
+        ImGui.TextColored(trip.Visiting ? GoldText : DimText, trip.Visiting ? $"Visiting {trip.CurrentWorld}" : $"On {trip.CurrentWorld}");
+        ImGui.SameLine();
+        ImGui.TextColored(DimText, $"· home {trip.HomeWorld} · selling on {trip.SellWorld}");
+
+        if (trip.IsSeller)
+        {
+            ImGui.TextUnformatted($"Buyer spent {trip.Spent:N0}");
+            ImGui.SameLine();
+            ImGui.TextColored(trip.Incoming > 0 ? GoldText : DimText, $"· {trip.Incoming} still to receive");
+        }
+        else
+        {
+            ImGui.TextUnformatted($"Gil {trip.Gil:N0}");
+            ImGui.SameLine();
+            ImGui.TextColored(DimText, $"· spent {trip.Spent:N0} ·");
+            ImGui.SameLine();
+            ImGui.TextColored(trip.CostLeft > trip.Gil ? GoneText : GoodText, $"left to buy up to {trip.CostLeft:N0}");
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip("Remaining quantity × max price, with buyer's tax. You'll usually pay less.");
+        }
+
+        ImGui.TextColored(trip.SlotsNeeded > trip.FreeSlots ? GoneText : DimText, $"Slots {trip.FreeSlots} free · {trip.SlotsNeeded} needed");
+        ImGui.SameLine();
+        ImGui.TextColored(DimText, $"· {trip.ItemsDone}/{trip.Rows.Count} done");
+
+        if (!trip.IsSeller)
+        {
+            var here = trip.Rows.Count(r => r.Remaining > 0 && r.Entry.BuyOn(trip.CurrentWorld));
+            if (here > 0)
+                ImGui.TextColored(GoldText, $"{here} item(s) to buy on {trip.CurrentWorld}");
+        }
+    }
+
+    private void DrawTable(TripTracker trip)
+    {
+        var seller = trip.IsSeller;
+        const ImGuiTableFlags flags = ImGuiTableFlags.SizingFixedFit | ImGuiTableFlags.RowBg | ImGuiTableFlags.BordersInnerV;
+        if (!ImGui.BeginTable("##MonetaristRows", seller ? 9 : 8, flags))
+            return;
+
+        ImGui.TableSetupColumn("Item");
+        ImGui.TableSetupColumn("Buy on");
+        ImGui.TableSetupColumn(seller ? "Bought" : "Have");
+        if (seller)
+            ImGui.TableSetupColumn("Received");
+        ImGui.TableSetupColumn("Max");
+        ImGui.TableSetupColumn("Paid");
+        ImGui.TableSetupColumn(trip.SellWorld);
+        ImGui.TableSetupColumn("Profit/u");
+        ImGui.TableSetupColumn("Margin");
+        ImGui.TableHeadersRow();
+
+        foreach (var row in trip.Rows)
+        {
+            if (configuration.HideCompleted && row.State == RowState.Done)
+                continue;
+
+            var color = row.State switch
+            {
+                RowState.Good => GoodText,
+                RowState.Thin => ThinText,
+                RowState.Gone => GoneText,
+                RowState.Done => DoneText,
+                _ => DimText,
+            };
+
+            ImGui.TableNextRow();
+
+            ImGui.TableNextColumn();
+            var name = row.Entry.Hq ? $"{row.Entry.Name} (HQ)" : row.Entry.Name;
+            ImGui.TextColored(color, row.State == RowState.Done ? $"{name} (done)" : name);
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip(RowTooltip(row));
+
+            ImGui.TableNextColumn();
+            DrawLegs(trip, row);
+
+            ImGui.TableNextColumn();
+            ImGui.TextColored(color, seller ? $"{row.Bought}/{row.Entry.Quantity}" : $"{row.Have}/{row.Entry.Quantity}");
+
+            if (seller)
+            {
+                ImGui.TableNextColumn();
+                ImGui.TextColored(row.Have < row.Bought ? GoldText : color, $"{row.Have}");
+            }
+
+            ImGui.TableNextColumn();
+            ImGui.TextUnformatted($"{row.Entry.MaxPrice:N0}");
+
+            ImGui.TableNextColumn();
+            if (row.AvgCost > 0)
+                ImGui.TextColored(row.AvgCost > PriceStats.CostEach(row.Entry.MaxPrice, configuration.BuyerTaxPercent) + 0.5 ? ThinText : DimText, $"{row.AvgCost:N0}");
+            else
+                ImGui.TextColored(DimText, "-");
+
+            ImGui.TableNextColumn();
+            ImGui.TextUnformatted(row.SellPrice > 0 ? $"{row.SellPrice:N0}" : "-");
+
+            ImGui.TableNextColumn();
+            ImGui.TextColored(color, row.SellPrice > 0 ? $"{row.Profit:+#,0;-#,0;0}{(row.ProfitFromActual ? string.Empty : "*")}" : "-");
+
+            ImGui.TableNextColumn();
+            ImGui.TextColored(color, row.SellPrice > 0 ? $"{row.MarginPercent:0}%" : "-");
+        }
+
+        ImGui.EndTable();
+        ImGui.TextColored(DimText, "Profit is per unit after both taxes, from the average paid; * = at your max price (nothing bought yet).");
+    }
+
+    private static void DrawLegs(TripTracker trip, TripRow row)
+    {
+        var legs = row.Entry.Legs;
+        if (legs.Count == 0)
+        {
+            ImGui.TextColored(DimText, "-");
+            return;
+        }
+
+        var here = row.Remaining > 0 && row.Entry.BuyOn(trip.CurrentWorld);
+        var first = here ? trip.CurrentWorld : legs[0].World;
+        var more = legs.Count > 1 ? $" +{legs.Count - 1}" : string.Empty;
+        ImGui.TextColored(here ? GoldText : DimText, $"{first}{more}");
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip(string.Join(Environment.NewLine, legs.Select(l => $"{l.World}: {l.Quantity}")));
+    }
+
+    private string RowTooltip(TripRow row)
+    {
+        var state = row.State switch
+        {
+            RowState.Gone => "Margin gone: this loses gil after taxes.",
+            RowState.Thin => $"Thin margin: under {configuration.MarginWarnPercent:0}%.",
+            RowState.NoData => "No sell-world price yet.",
+            RowState.Done => "All done.",
+            _ => "Profitable.",
+        };
+        var odd = row.OddSales > 0 ? $"\n{row.OddSales} odd sale(s) ignored in the median." : string.Empty;
+        return $"{state}\nStack size {row.Entry.StackSize}. Still to buy: {row.Remaining}.{odd}";
+    }
+
+    private void DrawFooter(TripTracker trip)
+    {
+        var market = plugin.Market;
+        ImGui.TextColored(DimText, $"Tax: buy {configuration.BuyerTaxPercent:0.#}%, sell {trip.SellerTaxPercent:0.#}%{(trip.SellerTaxIsLive ? $" ({configuration.RetainerCity})" : string.Empty)}");
+
+        if (market.LastError != null)
+            ImGui.TextColored(GoneText, $"Universalis: {market.LastError}");
+        else if (market.World == trip.SellWorld && market.LastFetch > DateTime.MinValue)
+            ImGui.TextColored(DimText, $"Prices updated {Ago(market.LastFetch)}");
+        else
+            ImGui.TextColored(DimText, "Fetching prices...");
+
+        if (configuration.SheetEnabled)
+        {
+            var sheet = plugin.Sheet;
+            if (sheet.LastError != null)
+                ImGui.TextColored(GoneText, $"Sheet: {sheet.LastError}");
+            else if (sheet.Data is { } data)
+                ImGui.TextColored(DimText, $"Sheet synced {Ago(data.Fetched)}{(sheet.Pending > 0 ? $" · {sheet.Pending} waiting to send" : string.Empty)}");
+            else
+                ImGui.TextColored(DimText, "Connecting to the sheet...");
+        }
+
+        if (ImGui.SmallButton("Start trip"))
+            plugin.StartTrip();
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip(configuration.SheetEnabled
+                ? "Start a new trip for both clients: counts and spending start from zero."
+                : "Count from zero: items already in your bags won't count as bought.");
+        ImGui.SameLine();
+        if (ImGui.SmallButton("Refresh"))
+        {
+            market.RefreshNow();
+            plugin.Sheet.RefreshNow();
+        }
+
+        ImGui.SameLine();
+        if (ImGui.SmallButton("Settings"))
+            plugin.ToggleConfigUi();
+    }
+
+    private static string Ago(DateTime utc)
+    {
+        var age = DateTime.UtcNow - utc;
+        return age.TotalMinutes < 1 ? "just now" : $"{age.TotalMinutes:0} min ago";
+    }
+}
