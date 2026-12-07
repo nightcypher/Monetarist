@@ -173,7 +173,7 @@ public sealed class PurchaseCapture : IDisposable
             if (p.Paid <= 0)
                 p.Paid = paid;
             p.Method = "chat+inventory";
-            AddLog($"  merged into {qty}x {p.Item}");
+            AddLog($"  merged into {qty}x {p.Item}{(p.Paid > 0 ? $", paid {p.Paid:N0}" : p.UnitPrice > 0 ? $" @ {p.UnitPrice:N0}" : string.Empty)}");
             return;
         }
 

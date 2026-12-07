@@ -124,7 +124,7 @@ public class HudWindow : Window, IDisposable
 
         ImGui.TableSetupColumn("Item");
         ImGui.TableSetupColumn("Buy on");
-        ImGui.TableSetupColumn(seller ? "Bought" : "Have");
+        ImGui.TableSetupColumn("Bought");
         if (seller)
             ImGui.TableSetupColumn("Received");
         ImGui.TableSetupColumn("Max");
@@ -160,7 +160,8 @@ public class HudWindow : Window, IDisposable
             DrawLegs(trip, row);
 
             ImGui.TableNextColumn();
-            ImGui.TextColored(color, seller ? $"{row.Bought}/{row.Entry.Quantity}" : $"{row.Have}/{row.Entry.Quantity}");
+            // Bought, not bag count: items already traded or listed on a retainer still count.
+            ImGui.TextColored(color, $"{row.Bought}/{row.Entry.Quantity}");
 
             if (seller)
             {
