@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project Sdk="Dalamud.NET.Sdk/15.0.0">
   <PropertyGroup>
-    <Version>0.0.0.2</Version>
+    <Version>0.0.0.3</Version>
     <Authors>Midnight Noon</Authors>
     <Description>Read-only trip HUD for cross-data-centre market runs.</Description>
     <PackageLicenseExpression>AGPL-3.0-or-later</PackageLicenseExpression>
